@@ -10,6 +10,12 @@ Inspired by [Isle](https://github.com/zickrian/isle) by zickrian (a GNOME-only a
 
 > Status: community-driven and rough in places. Issues and pull requests are very welcome.
 
+## Download (Windows 10/11, no install needed)
+
+[**Download Black-Windows.zip**](https://drive.google.com/file/d/15Bs7Xh7Xe2KxF7KII2RUMSh1MZXiGMy4/view?usp=drive_link) (116 MB, v1.15.1)
+
+Unzip it, then run `Black.exe`. Windows may say "protected your PC" because the app is not code-signed: right-click the zip before extracting, choose Properties, tick **Unblock**, then Apply. Or choose More info, then Run anyway.
+
 ## Features
 
 - Notch that always sits flush with the top of the screen; expands into a floating card on hover.
