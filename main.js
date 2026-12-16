@@ -1,0 +1,679 @@
+const {
+  app, BrowserWindow, ipcMain, screen, clipboard, Tray, Menu, Notification, globalShortcut, nativeImage, desktopCapturer, dialog, net, session,
+} = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+// Window is larger than the island so the shadow has room to render.
+const WIN = { w: 820, h: 290 };
+// "Live" look: the window uses Windows' own acrylic blur and is cut to the island's outline (needs a restart to switch).
+// the app used to be called Isle: carry its settings, clipboard history and reminders over once
+try {
+  const nu = app.getPath('userData');
+  const old = path.join(app.getPath('appData'), 'Isle');
+  if (!fs.existsSync(path.join(nu, 'black-mode.json')) && fs.existsSync(old)) {
+    fs.mkdirSync(nu, { recursive: true });
+    for (const [a, b] of [['isle-mode.json', 'black-mode.json'], ['black-data.json', 'black-data.json']]) {
+      if (fs.existsSync(path.join(old, a))) fs.copyFileSync(path.join(old, a), path.join(nu, b));
+    }
+    const ls = path.join(old, 'Local Storage');
+    if (fs.existsSync(ls) && !fs.existsSync(path.join(nu, 'Local Storage'))) fs.cpSync(ls, path.join(nu, 'Local Storage'), { recursive: true, filter: (f) => !f.endsWith('LOCK') });
+  }
+} catch (_) { /* a fresh start is fine */ }
+const modeFile = () => path.join(app.getPath('userData'), 'black-mode.json');
+let live = false;
+let adblock = true; // block ads in the YouTube Music window
+let liveGlassPref = true; // glass follows the screen live (the island is then hidden from screen capture)
+let anyMusic = false; // false: Black follows only its own YouTube Music window and ignores every other app
+try { const m = JSON.parse(fs.readFileSync(modeFile(), 'utf8')); live = !!m.live; anyMusic = !!m.anyMusic; adblock = m.adblock !== false; liveGlassPref = m.liveGlass !== false; } catch (_) { /* defaults */ }
+live = false; // the acrylic "Live" look was retired: Glass now follows the screen live
+const saveMode = () => { try { fs.writeFileSync(modeFile(), JSON.stringify({ live, anyMusic, adblock, liveGlass: liveGlassPref })); } catch (_) { /* ignore */ } };
+// Current island geometry, reported by the renderer (drives hover hit-testing).
+let geom = { w: 152, h: 32, top: 0 };
+
+let win = null;
+let tray = null;
+let store = { clips: [], reminders: [] };
+let hovering = false;
+let clipPaused = false;
+let visible = true;
+
+const logFile = () => path.join(app.getPath('userData'), 'black-log.txt');
+const log = (m) => { try { fs.appendFileSync(logFile(), `${new Date().toISOString()} ${m}\n`); } catch (_) { /* ignore */ } };
+process.on('uncaughtException', (e) => {
+  log(`uncaught: ${e && e.stack ? e.stack : e}`);
+  try { dialog.showErrorBox('Black hit an error', String(e && e.stack ? e.stack : e).slice(0, 1200)); } catch (_) { /* ignore */ }
+});
+if (!app.requestSingleInstanceLock()) {
+  try { dialog.showErrorBox('Black is already running', 'Black is already open. Look for its icon in the tray (click the ^ arrow by the clock), right-click it and choose Quit Black, then open Black again.'); } catch (_) { /* ignore */ }
+  app.quit();
+}
+app.setAppUserModelId('app.black.overlay');
+
+const dataFile = () => path.join(app.getPath('userData'), 'black-data.json');
+function load() {
+  try {
+    const j = JSON.parse(fs.readFileSync(dataFile(), 'utf8'));
+    store.clips = (Array.isArray(j.clips) ? j.clips : []).map((c) => (typeof c === 'string' ? { t: c, at: Date.now() } : c)).filter((c) => c && typeof c.t === 'string');
+    store.reminders = Array.isArray(j.reminders) ? j.reminders : [];
+  } catch (_) { /* first run */ }
+}
+function save() {
+  try { fs.writeFileSync(dataFile(), JSON.stringify(store)); } catch (_) { /* ignore */ }
+}
+const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); };
+const pushClips = () => send('clips', store.clips);
+const pushReminders = () => send('reminders', store.reminders);
+
+function place() {
+  const b = screen.getPrimaryDisplay().bounds;
+  win.setBounds({
+    x: Math.round(b.x + (b.width - WIN.w) / 2),
+    y: b.y,
+    width: WIN.w,
+    height: WIN.h,
+  });
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: WIN.w,
+    height: WIN.h,
+    frame: false,
+    transparent: !live,
+    ...(live ? { backgroundMaterial: 'acrylic' } : {}),
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setIgnoreMouseEvents(true);
+  place();
+  if (live) { try { win.setShape([{ x: Math.round((WIN.w - 152) / 2), y: 0, width: 152, height: 32 }]); } catch (_) { /* needs Windows 11 */ } }
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.once('ready-to-show', () => win.showInactive());
+  win.on('blur', () => send('blur'));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+}
+
+// ---------- hover detection (works even when the window is click-through) ----------
+function pollHover() {
+  if (!win || win.isDestroyed() || !visible) return;
+  const p = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  const m = 6;
+  const x0 = b.x + (b.width - geom.w) / 2;
+  const y0 = b.y + geom.top;
+  const inside = p.x >= x0 - m && p.x <= x0 + geom.w + m && p.y >= Math.max(b.y, y0 - m) && p.y <= y0 + geom.h + m;
+  if (glassOn && !glassLive && !inside && !capBusy && geom.h < 60 && Date.now() - lastSnap > 8000
+      && Math.abs(p.x - (b.x + b.width / 2)) < 280 && p.y >= b.y && p.y < b.y + 120) snapshot();
+  if (inside !== hovering) {
+    hovering = inside;
+    win.setIgnoreMouseEvents(!inside);
+    send('hover', inside);
+  }
+}
+
+// ---------- glass: one snapshot of what is behind the island ----------
+// The capture includes the small resting notch (or the alert pill); the renderer paints that patch out of the picture,
+// so the island never blinks. Only when the island is wide open (turning Glass on from Settings) is it hidden for the instant.
+let glassOn = false;
+let glassLive = false; // the renderer is following the screen live, so snapshots are not needed
+let capBusy = false;
+let lastSnap = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function snapshot(force = false, hide = false) {
+  if (!glassOn || glassLive || capBusy || !win || win.isDestroyed() || !visible) return;
+  if (!force && Date.now() - lastSnap < 4000) return;
+  capBusy = true;
+  let srcs = null;
+  const d = screen.getPrimaryDisplay();
+  const sf = d.scaleFactor || 1;
+  const cover = { w: geom.w, h: geom.h, top: geom.top };
+  try {
+    if (hide) { win.setOpacity(0); await sleep(60); }
+    srcs = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: Math.round(d.size.width * sf), height: Math.round(d.size.height * sf) },
+    });
+  } catch (_) { srcs = null; } finally {
+    if (hide && win && !win.isDestroyed()) win.setOpacity(1);
+  }
+  try {
+    const s = srcs && (srcs.find((x) => x.display_id === String(d.id)) || srcs[0]);
+    if (s && !s.thumbnail.isEmpty()) {
+      const sz = s.thumbnail.getSize();
+      const b = win.getBounds();
+      const pad = 40;
+      const x0 = Math.max(0, Math.round((b.x - d.bounds.x - pad) * sf));
+      const x1 = Math.min(sz.width, Math.round((b.x - d.bounds.x + b.width + pad) * sf));
+      const y1 = Math.min(sz.height, Math.round((b.y - d.bounds.y + b.height) * sf));
+      if (x1 - x0 >= 8 && y1 >= 8) {
+        const crop = s.thumbnail.crop({ x: x0, y: 0, width: x1 - x0, height: y1 });
+        send('bg', { img: crop.toJPEG(78), ox: d.bounds.x + x0 / sf - b.x, sf, w: x1 - x0, h: y1, cover: hide ? null : cover });
+        lastSnap = Date.now();
+      }
+    }
+  } catch (_) { /* capture can fail while the screen is locked */ }
+  capBusy = false;
+}
+
+// ---------- music: what Windows says is playing (system media controls) ----------
+// Read in a separate process: if the Windows media module fails on this PC, only the music feature is lost.
+let musicProc = null;
+let musicCrashes = 0;
+let smtcData = null;   // what Windows' media controls report (Spotify app, a browser, VLC ...)
+let ytData = null;     // what Black's own YouTube Music window reports
+const thumbs = new Map();
+let sentKey = null;    // the track whose cover the renderer already has
+let sentThumbKey = null;
+// One source is shown: YouTube Music while it plays, otherwise the system's current media session.
+const musicSource = () => (!anyMusic ? ytData : (ytData && (ytData.playing || !smtcData || !smtcData.playing) ? ytData : smtcData));
+function emitMusic() {
+  const c = musicSource();
+  if (!c) { if (sentKey !== null) { sentKey = null; sentThumbKey = null; send('music', null); } return; }
+  const out = { ...c, now: Date.now() };
+  delete out.src;
+  const th = thumbs.get(c.key);
+  if (th && sentThumbKey !== c.key) { out.thumb = th; sentThumbKey = c.key; } else delete out.thumb;
+  sentKey = c.key;
+  send('music', out);
+}
+function startMusic() {
+  if (!anyMusic || musicProc || musicCrashes >= 3) return;
+  let child;
+  try {
+    child = require('child_process').spawn(process.execPath, [path.join(__dirname, 'helpers', 'music.js')], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+  } catch (e) { log(`music: cannot start (${e && e.message})`); return; }
+  musicProc = child;
+  let buf = '';
+  child.stdout.on('data', (d) => {
+    buf += d.toString('utf8');
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      try {
+        const o = JSON.parse(line);
+        if (o && o.thumb) { o.thumb = Buffer.from(o.thumb, 'base64'); thumbs.set(o.key, o.thumb); if (thumbs.size > 6) thumbs.delete(thumbs.keys().next().value); }
+        smtcData = o;
+        emitMusic();
+      } catch (_) { /* ignore a bad line */ }
+    }
+  });
+  child.on('error', (e) => log(`music: ${e && e.message}`));
+  child.on('exit', (code) => {
+    musicProc = null;
+    smtcData = null;
+    emitMusic();
+    if (anyMusic && code !== 0 && code !== null) { musicCrashes += 1; log(`music helper exited with ${code}`); setTimeout(startMusic, 3000); }
+  });
+}
+app.on('before-quit', () => { try { if (musicProc) musicProc.kill(); } catch (_) { /* ignore */ } });
+
+// ---------- YouTube Music: its own window, plays without a browser ----------
+let ytWin = null;
+let quitting = false;
+let ytArt = '';
+const YT_STATE = `(() => {
+  const v = document.querySelector('video');
+  const md = navigator.mediaSession && navigator.mediaSession.metadata;
+  if (!v || !md || !md.title) return null;
+  const a = md.artwork || [];
+  return { title: md.title, artist: md.artist || '', album: md.album || '', art: a.length ? a[a.length - 1].src : '',
+    playing: !v.paused && !v.ended, pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0, host: location.hostname };
+})()`;
+const ytCtl = (cmd) => `(async (c) => {
+  const q = (sel, root) => (root || document).querySelector(sel);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const v = q('video');
+  if (c === 'playpause') { if (v) { if (v.paused) v.play(); else v.pause(); } return 'pp'; }
+  const next = c === 'next';
+  const title = () => (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || '';
+  // an ad is playing: next/previous are locked then, so the press skips the ad instead
+  if (q('.ad-showing, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, ytmusic-player-bar .advertisement')) {
+    const sk = q('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+    if (sk) sk.click();
+    else if (v && isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration - 0.1;
+    return 'ad';
+  }
+  const bar = q('ytmusic-player-bar') || document;
+  const re = next ? /^next/i : /^(previous|prev)/i;
+  const btn = q(next ? '.next-button' : '.previous-button', bar)
+    || [...bar.querySelectorAll('[aria-label]')].find((e) => re.test(e.getAttribute('aria-label') || ''))
+    || q(next ? '.ytp-next-button' : '.ytp-prev-button');
+  const mp = document.getElementById('movie_player');
+  const api = mp && (next ? mp.nextVideo : mp.previousVideo);
+  const before = title();
+  if (!next && v && v.currentTime > 3) v.currentTime = 0; // "previous" would only restart the song after 3 seconds
+  if (btn) {
+    (btn.querySelector('button') || btn).click();
+    // if the page ignored the click, ask the player directly
+    if (next && api) { await wait(1200); if (title() === before) { api.call(mp); return 'api'; } }
+    return 'button';
+  }
+  if (api) { api.call(mp); return 'api'; }
+  return 'none';
+})(${JSON.stringify(cmd)})`;
+// real equalizer: the YouTube page's audio is run through an analyser (sound passes through unchanged) and read in four bands
+const YT_HOOK = `(() => {
+  if (window.__isle && window.__isle.v === document.querySelector('video')) return 1;
+  const v = document.querySelector('video');
+  if (!v) return 0;
+  try {
+    const C = window.AudioContext || window.webkitAudioContext;
+    const ctx = new C();
+    const src = ctx.createMediaElementSource(v);
+    const an = ctx.createAnalyser();
+    an.fftSize = 512;
+    an.smoothingTimeConstant = 0.7;
+    src.connect(an);
+    an.connect(ctx.destination);
+    window.__isle = { ctx, an, v, buf: new Uint8Array(an.frequencyBinCount) };
+    if (ctx.resume) ctx.resume();
+    return 1;
+  } catch (e) { return -1; }
+})()`;
+const YT_LEVELS = `(() => {
+  const h = window.__isle;
+  if (!h) return null;
+  if (h.ctx.state !== 'running') h.ctx.resume();
+  h.an.getByteFrequencyData(h.buf);
+  const b = h.buf;
+  const avg = (a, z) => { let t = 0; for (let i = a; i < z; i++) t += b[i]; return t / ((z - a) * 255); };
+  return [avg(1, 4), avg(4, 12), avg(12, 40), avg(40, 120)];
+})()`;
+let ytHooked = false;
+const peaks = [0.25, 0.2, 0.12, 0.06]; // slow running peak per band: levels are relative to how loud that band normally is
+async function pollLevels() {
+  if (!ytWin || ytWin.isDestroyed() || !ytData || !ytData.playing || musicSource() !== ytData || geom.h > 80) return;
+  try {
+    if (!ytHooked) { ytHooked = (await ytWin.webContents.executeJavaScript(YT_HOOK, true)) === 1; if (!ytHooked) return; }
+    const r = await ytWin.webContents.executeJavaScript(YT_LEVELS, true);
+    if (!r) { ytHooked = false; return; }
+    send('levels', r.map((v, i) => {
+      peaks[i] = Math.max(v, peaks[i] * 0.992, [0.12, 0.08, 0.04, 0.02][i]);
+      const n = v / peaks[i];
+      return Math.min(0.9, Math.pow(n, 2.4) * 0.85);
+    }));
+  } catch (_) { ytHooked = false; }
+}
+const AD_URLS = ['*://*.doubleclick.net/*', '*://*.googlesyndication.com/*', '*://*.googleadservices.com/*', '*://*.youtube.com/api/stats/ads*',
+  '*://*.youtube.com/pagead/*', '*://*.youtube.com/ptracking*', '*://*.youtube.com/get_midroll_info*'];
+let adHooked = false;
+function openYT() {
+  if (ytWin && !ytWin.isDestroyed()) { ytWin.show(); ytWin.focus(); return; }
+  if (!adHooked) {
+    adHooked = true;
+    session.fromPartition('persist:ytm').webRequest.onBeforeRequest({ urls: AD_URLS }, (d, cb) => cb({ cancel: adblock }));
+  }
+  ytWin = new BrowserWindow({
+    width: 1120, height: 740, title: 'YouTube Music', autoHideMenuBar: true, backgroundColor: '#0f0f0f',
+    webPreferences: { partition: 'persist:ytm', preload: path.join(__dirname, 'helpers', 'ytpreload.js'), additionalArguments: [`--isle-ad=${adblock ? 1 : 0}`], backgroundThrottling: false, autoplayPolicy: 'no-user-activation-required', sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  // present as plain Chrome (Google refuses sign-in inside windows that say "Electron")
+  ytWin.webContents.setUserAgent(`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`);
+  ytWin.setMenuBarVisibility(false);
+  ytHooked = false;
+  ytWin.loadURL('https://music.youtube.com');
+  ytWin.webContents.on('did-navigate', () => { ytHooked = false; });
+  ytWin.webContents.on('did-navigate-in-page', () => { ytHooked = false; });
+  // closing the window hides it: the music keeps playing and Black keeps showing it
+  ytWin.on('close', (e) => { if (!quitting) { e.preventDefault(); ytWin.hide(); } });
+}
+async function pollYT() {
+  if (!ytWin || ytWin.isDestroyed() || ytWin.webContents.isLoading()) return;
+  let r = null;
+  try { r = await ytWin.webContents.executeJavaScript(YT_STATE, true); } catch (_) { r = null; }
+  if (!r) { if (ytData) { ytData = null; emitMusic(); } return; }
+  const key = `yt|${r.title}|${r.artist}`;
+  ytData = { key, app: r.host.startsWith('music.') ? 'YouTube Music' : 'YouTube', title: r.title, artist: r.artist, album: r.album, playing: r.playing, pos: r.pos, dur: r.dur, at: Date.now() };
+  if (r.art && r.art !== ytArt) {
+    ytArt = r.art;
+    try {
+      const res = await net.fetch(r.art);
+      if (res.ok) { thumbs.set(key, Buffer.from(await res.arrayBuffer())); if (thumbs.size > 6) thumbs.delete(thumbs.keys().next().value); }
+    } catch (_) { /* no cover */ }
+  }
+  emitMusic();
+}
+app.on('before-quit', () => { quitting = true; });
+
+// ---------- clipboard watcher ----------
+let lastClip = '';
+function watchClipboard() {
+  try { lastClip = clipboard.readText(); } catch (_) { lastClip = ''; }
+  setInterval(() => {
+    if (clipPaused) return;
+    let t = '';
+    try { t = clipboard.readText(); } catch (_) { return; }
+    if (!t || t === lastClip) return;
+    lastClip = t;
+    if (!t.trim() || t.length > 20000) return;
+    store.clips = [{ t, at: Date.now() }, ...store.clips.filter((c) => c.t !== t)].slice(0, 40);
+    save();
+    pushClips();
+    send('flash', 'Clipped');
+  }, 700);
+}
+
+// ---------- reminders ----------
+function checkReminders() {
+  const now = Date.now();
+  const due = store.reminders.filter((r) => r.at <= now);
+  if (!due.length) return;
+  store.reminders = store.reminders.filter((r) => r.at > now);
+  save();
+  pushReminders();
+  for (const r of due) {
+    try { new Notification({ title: 'Reminder', body: r.text }).show(); } catch (_) { /* ignore */ }
+    send('fired', r.text);
+  }
+}
+
+// ---------- system stats ----------
+function cpuTimes() {
+  let idle = 0; let total = 0;
+  for (const c of os.cpus()) {
+    for (const k of Object.keys(c.times)) total += c.times[k];
+    idle += c.times.idle;
+  }
+  return { idle, total };
+}
+let prevCpu = cpuTimes();
+function pushStats() {
+  const cur = cpuTimes();
+  const dt = cur.total - prevCpu.total;
+  const di = cur.idle - prevCpu.idle;
+  prevCpu = cur;
+  const cpu = dt > 0 ? Math.round(100 * (1 - di / dt)) : 0;
+  const mem = Math.round(100 * (1 - os.freemem() / os.totalmem()));
+  send('stats', { cpu, mem });
+}
+
+// ---------- tray ----------
+function trayIcon() {
+  const S = 32;
+  const buf = Buffer.alloc(S * S * 4, 0);
+  const rad = 7;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const x0 = 3; const x1 = 28; const y0 = 5; const y1 = 23;
+      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+      let ok = true;
+      if (y > y1 - rad) {
+        const cy = y1 - rad;
+        if (x < x0 + rad) ok = (x - (x0 + rad)) ** 2 + (y - cy) ** 2 <= rad * rad;
+        else if (x > x1 - rad) ok = (x - (x1 - rad)) ** 2 + (y - cy) ** 2 <= rad * rad;
+      }
+      if (!ok) continue;
+      const i = (y * S + x) * 4;
+      buf[i] = 0xff; buf[i + 1] = 0x7c; buf[i + 2] = 0x4f; buf[i + 3] = 0xff; // BGRA
+    }
+  }
+  return nativeImage.createFromBitmap(buf, { width: S, height: S, scaleFactor: 2 });
+}
+
+function setLiveGlassPref(v) {
+  liveGlassPref = !!v;
+  saveMode();
+  send('glass-pref', liveGlassPref);
+  try { if (tray) tray.setContextMenu(buildTrayMenu()); } catch (_) { /* ignore */ }
+}
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    {
+      label: visible ? 'Hide island' : 'Show island',
+      click: () => {
+        visible = !visible;
+        if (visible) { place(); win.showInactive(); } else { win.hide(); }
+        tray.setContextMenu(buildTrayMenu());
+      },
+    },
+    { label: 'YouTube Music', click: () => openYT() },
+    {
+      label: 'Live glass',
+      type: 'checkbox',
+      checked: liveGlassPref,
+      click: (item) => setLiveGlassPref(item.checked),
+    },
+    {
+      label: 'Block ads in YouTube Music',
+      type: 'checkbox',
+      checked: adblock,
+      click: (item) => {
+        adblock = item.checked;
+        saveMode();
+        if (ytWin && !ytWin.isDestroyed()) ytWin.webContents.executeJavaScript(`window.__isleAdOn = ${adblock}`, true).catch(() => {});
+      },
+    },
+    {
+      label: 'Also follow other music apps',
+      type: 'checkbox',
+      checked: anyMusic,
+      click: (item) => {
+        anyMusic = item.checked;
+        saveMode();
+        if (anyMusic) { musicCrashes = 0; startMusic(); } else { try { if (musicProc) musicProc.kill(); } catch (_) { /* ignore */ } smtcData = null; emitMusic(); }
+      },
+    },
+    {
+      label: 'Pause clipboard capture',
+      type: 'checkbox',
+      checked: clipPaused,
+      click: (mi) => { clipPaused = mi.checked; send('clip-paused', clipPaused); },
+    },
+    {
+      label: 'Start with Windows',
+      type: 'checkbox',
+      checked: app.getLoginItemSettings().openAtLogin,
+      click: (mi) => app.setLoginItemSettings({ openAtLogin: mi.checked }),
+    },
+    { type: 'separator' },
+    { label: 'Quit Black', click: () => app.quit() },
+  ]);
+}
+
+// ---------- IPC ----------
+ipcMain.on('ready', () => {
+  pushClips();
+  pushReminders();
+  send('clip-paused', clipPaused);
+});
+ipcMain.on('set-geom', (_e, w, h, top) => {
+  if ([w, h, top].every(Number.isFinite)) geom = { w, h, top };
+});
+ipcMain.on('set-glass', (_e, v) => {
+  glassOn = !!v;
+  if (glassOn && !glassLive) snapshot(true, true);
+});
+// live glass: the renderer follows the screen as a video while the island is closed (the small notch is painted out of each frame)
+ipcMain.handle('glass-start', async () => {
+  if (!liveGlassPref || !win || win.isDestroyed()) return null;
+  try {
+    const d = screen.getPrimaryDisplay();
+    const srcs = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
+    const src = srcs.find((x) => x.display_id === String(d.id)) || srcs[0];
+    if (!src) return null;
+    glassLive = true;
+    const b = win.getBounds();
+    return { id: src.id, sf: d.scaleFactor || 1, dw: d.size.width, dh: d.size.height, wx: b.x - d.bounds.x, wy: b.y - d.bounds.y };
+  } catch (e) { log(`glass-start: ${e && e.message}`); return null; }
+});
+ipcMain.on('glass-stop', () => {
+  glassLive = false;
+  if (glassOn) snapshot(true);
+});
+// ---------- lyrics (LRCLIB: free, time-synced lyrics looked up by song title, artist and length) ----------
+const lyricCache = new Map();
+const cleanTitle = (t) => String(t || '')
+  .replace(/^\s*\d{1,3}\s*[-.]\s+/, '')
+  .replace(/\s*[(\[][^)\]]*(official|lyric|audio|video|visuali[sz]er|remaster|live|\bhd\b|\bhq\b|\bmv\b)[^)\]]*[)\]]/gi, '')
+  .replace(/\s+-\s+(official|lyric).*$/i, '')
+  .trim();
+const cleanArtist = (a) => String(a || '').replace(/\s*-\s*Topic$/i, '').split(/\s*(?:,|&|\bfeat\.?|\bft\.?|\bx\b)\s*/i)[0].trim();
+function parseLrc(txt) {
+  const out = [];
+  for (const line of String(txt || '').split(/\r?\n/)) {
+    const stamps = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+    if (!stamps.length) continue;
+    const text = line.replace(/\[[^\]]*\]/g, '').trim();
+    for (const m of stamps) out.push([Number(m[1]) * 60 + Number(m[2]), text]);
+  }
+  return out.sort((x, y) => x[0] - y[0]);
+}
+async function lrcGet(pathAndQuery) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const res = await net.fetch(`https://lrclib.net/api/${pathAndQuery}`, { headers: { 'User-Agent': 'Black-Windows/1.0 (notch overlay)' }, signal: ctl.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) { return null; } finally { clearTimeout(timer); }
+}
+ipcMain.handle('lyrics', async (_e, q) => {
+  const title = cleanTitle(q && q.title);
+  const artist = cleanArtist(q && q.artist);
+  const dur = Math.round((q && q.dur) || 0);
+  if (!title) return { none: true };
+  const key = `${artist}|${title}|${dur}`;
+  if (lyricCache.has(key)) return lyricCache.get(key);
+  const enc = (o) => Object.entries(o).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  let hit = await lrcGet(`get?${enc({ track_name: title, artist_name: artist, album_name: q.album, duration: dur })}`);
+  if (!hit || (!hit.syncedLyrics && !hit.plainLyrics)) hit = await lrcGet(`get?${enc({ track_name: title, artist_name: artist, duration: dur })}`);
+  if (!hit || (!hit.syncedLyrics && !hit.plainLyrics)) {
+    const list = (await lrcGet(`search?${enc({ track_name: title, artist_name: artist })}`)) || (await lrcGet(`search?${enc({ q: `${title} ${artist}` })}`)) || [];
+    const ok = list.filter((x) => x && (x.syncedLyrics || x.plainLyrics));
+    const near = ok.filter((x) => !dur || !x.duration || Math.abs(x.duration - dur) <= 6);
+    hit = (near.length ? near : ok).sort((x, y) => (y.syncedLyrics ? 1 : 0) - (x.syncedLyrics ? 1 : 0))[0] || null;
+  }
+  const res = !hit ? { none: true } : {
+    synced: hit.syncedLyrics ? parseLrc(hit.syncedLyrics) : null,
+    plain: hit.plainLyrics || null,
+    instrumental: !!hit.instrumental,
+  };
+  if (!hit && lyricCache.size < 200) lyricCache.set(key, res); else if (hit) lyricCache.set(key, res);
+  return res;
+});
+ipcMain.on('yt-open', () => openYT());
+ipcMain.on('music-cmd', (_e, cmd) => {
+  if (!['playpause', 'next', 'prev'].includes(cmd)) return;
+  if (musicSource() === ytData && ytData && ytWin && !ytWin.isDestroyed()) {
+    ytWin.webContents.executeJavaScript(ytCtl(cmd), true).then((r) => { if (r === 'none') log(`youtube: no ${cmd} control found`); else log(`youtube ${cmd}: ${r}`); setTimeout(pollYT, 300); }).catch((e) => log(`youtube ${cmd}: ${e && e.message}`));
+    return;
+  }
+  if (!anyMusic || !musicProc || !musicProc.stdin || !musicProc.stdin.writable) return;
+  try { musicProc.stdin.write(`${cmd}\n`); } catch (_) { /* ignore */ }
+});
+ipcMain.on('music-seek', (_e, f) => {
+  if (!Number.isFinite(f) || musicSource() !== ytData || !ytData || !ytWin || ytWin.isDestroyed()) return;
+  const x = Math.min(1, Math.max(0, f));
+  ytWin.webContents.executeJavaScript(`((f) => { const v = document.querySelector('video'); if (!v || !isFinite(v.duration) || v.duration <= 0) return 0; v.currentTime = f * v.duration; return 1; })(${x})`, true)
+    .then(() => setTimeout(pollYT, 250)).catch((e) => log(`youtube seek: ${e && e.message}`));
+});
+ipcMain.on('set-live', (_e, v) => {
+  if (!!v === live) return;
+  live = !!v;
+  saveMode();
+  app.relaunch();
+  app.exit(0);
+});
+// the island's outline as rows [y, x0, x1, y, x0, x1, ...]; consecutive identical rows are merged into one rectangle
+ipcMain.on('set-shape', (_e, flat) => {
+  if (!live || !win || win.isDestroyed() || !Array.isArray(flat)) return;
+  const rects = [];
+  for (let i = 0; i + 2 < flat.length; i += 3) {
+    const y = flat[i] | 0, x0 = flat[i + 1] | 0, x1 = flat[i + 2] | 0;
+    if (x1 <= x0) continue;
+    const r = rects[rects.length - 1];
+    if (r && r.x === x0 && r.width === x1 - x0 && r.y + r.height === y) r.height += 1;
+    else rects.push({ x: x0, y, width: x1 - x0, height: 1 });
+  }
+  if (rects.length) { try { win.setShape(rects); } catch (_) { /* ignore */ } }
+});
+ipcMain.handle('snap', async () => { await snapshot(); });
+ipcMain.handle('login-get', () => app.getLoginItemSettings().openAtLogin);
+ipcMain.on('login-set', (_e, v) => {
+  app.setLoginItemSettings({ openAtLogin: !!v });
+  if (tray) tray.setContextMenu(buildTrayMenu());
+});
+ipcMain.on('clip-copy', (_e, t) => {
+  if (typeof t !== 'string') return;
+  lastClip = t;
+  clipboard.writeText(t);
+  store.clips = [{ t, at: Date.now() }, ...store.clips.filter((c) => c.t !== t)].slice(0, 40);
+  save();
+  pushClips();
+});
+ipcMain.on('clip-del', (_e, i) => {
+  if (i >= 0 && i < store.clips.length) { store.clips.splice(i, 1); save(); pushClips(); }
+});
+ipcMain.on('clip-clear', () => { store.clips = []; save(); pushClips(); });
+ipcMain.on('clip-pause', (_e, v) => {
+  clipPaused = !!v;
+  if (tray) tray.setContextMenu(buildTrayMenu());
+});
+ipcMain.on('rem-add', (_e, text, at) => {
+  if (typeof text !== 'string' || !text.trim() || !Number.isFinite(at)) return;
+  store.reminders.push({ id: `${Date.now()}${Math.floor(Math.random() * 1000)}`, text: text.trim().slice(0, 200), at });
+  store.reminders.sort((a, b) => a.at - b.at);
+  save();
+  pushReminders();
+});
+ipcMain.on('rem-del', (_e, id) => {
+  store.reminders = store.reminders.filter((r) => r.id !== id);
+  save();
+  pushReminders();
+});
+ipcMain.on('notify', (_e, title, body) => {
+  try { new Notification({ title: String(title), body: String(body) }).show(); } catch (_) { /* ignore */ }
+});
+
+// ---------- lifecycle ----------
+app.on('second-instance', () => { send('tab', 'home'); });
+
+app.whenReady().then(() => {
+  load();
+  createWindow();
+  tray = new Tray(trayIcon());
+  tray.setToolTip('Black');
+  tray.setContextMenu(buildTrayMenu());
+
+  globalShortcut.register('Control+Alt+I', () => send('toggle'));
+  globalShortcut.register('Control+Alt+V', () => send('tab', 'shelf'));
+  globalShortcut.register('Control+Alt+F', () => send('tab', 'timer'));
+
+  screen.on('display-metrics-changed', () => win && place());
+  screen.on('display-added', () => win && place());
+  screen.on('display-removed', () => win && place());
+
+  setInterval(pollHover, 40);
+  startMusic();
+  setInterval(pollYT, 1000);
+  setInterval(pollLevels, 70);
+  setInterval(checkReminders, 1000);
+  setInterval(pushStats, 2000);
+  watchClipboard();
+});
+
+app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('window-all-closed', () => app.quit());

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; font-src 'self'">
+<title>Black</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <filter id="lensN" filterUnits="userSpaceOnUse" x="0" y="0" width="820" height="290" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+    <feImage id="lmN" x="0" y="0" width="820" height="290" preserveAspectRatio="none" result="m"/>
+    <feDisplacementMap in="SourceGraphic" in2="m" scale="34" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <filter id="lensP" filterUnits="userSpaceOnUse" x="0" y="0" width="820" height="290" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+    <feImage id="lmP" x="0" y="0" width="820" height="290" preserveAspectRatio="none" result="m"/>
+    <feDisplacementMap in="SourceGraphic" in2="m" scale="34" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</defs></svg>
+<div id="shN" class="shadow-n"></div>
+<div id="island" class="island" data-state="compact">
+  <canvas id="glassBg" class="glass-bg" width="820" height="290"></canvas>
+  <div class="smoke"></div>
+
+  <!-- closed -->
+  <div class="compact">
+    <div class="c-l" id="slotL"></div>
+    <div class="c-time"><span id="pillTime">--:--</span><small id="pillAm"></small></div>
+    <div class="c-r" id="slotR"></div>
+  </div>
+
+  <svg id="rimN" class="rim-n" width="10" height="10"><defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity=".14"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/></linearGradient></defs><path id="rimGlow" class="rim-glow" fill="none" stroke-width="7"/><path id="rimPath" fill="none" stroke-width="2"/></svg>
+</div>
+
+<div id="pill" class="pill-island">
+  <canvas id="glassBgP" class="glass-bg" width="820" height="290"></canvas>
+  <div class="smoke"></div>
+  <!-- open -->
+  <div class="body">
+    <div class="head">
+      <nav class="tabs" id="tabs">
+        <button class="tab active" data-tab="home" data-ico="home"><i></i><span class="label">Home</span></button>
+        <button class="tab" data-tab="music" data-ico="music"><i></i><span class="label">Music</span></button>
+        <button class="tab" data-tab="timer" data-ico="timer"><i></i><span class="label">Timer</span></button>
+        <button class="tab" data-tab="reminders" data-ico="tasks"><i></i><span class="label">Reminders</span></button>
+        <button class="tab" data-tab="shelf" data-ico="shelf"><i></i><span class="label">Shelf</span></button>
+        <button class="tab" data-tab="calendar" data-ico="calendar"><i></i><span class="label">Calendar</span></button>
+      </nav>
+      <div class="status">
+        <svg class="mini-ring" width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" class="m-bg"/><circle cx="10" cy="10" r="7.5" class="m-fg" id="miniFg" transform="rotate(-90 10 10)"/></svg>
+        <span class="s-date" id="hDate"></span>
+        <b class="s-time" id="hTime"></b>
+        <button class="rbtn" id="pinBtn" title="Keep open (Ctrl+Alt+I)"><i data-icon="pin" data-size="16"></i></button>
+        <button class="rbtn" id="gearBtn" title="Settings"><i data-icon="gear" data-size="17"></i></button>
+      </div>
+    </div>
+
+    <div class="pages">
+
+      <!-- HOME -->
+      <section class="page active" id="p-home">
+        <div class="h-left">
+          <div class="h-time"><span id="hbTime"></span><small id="hbAm"></small></div>
+          <div class="h-date" id="hbDate"></div>
+        </div>
+        <div class="h-right">
+          <div class="lvl"><span>CPU</span><div class="track"><i id="cpuBar"></i></div><b id="cpuVal">0%</b></div>
+          <div class="lvl"><span>Memory</span><div class="track"><i id="memBar"></i></div><b id="memVal">0%</b></div>
+          <div class="next" id="nextRem">No reminders</div>
+        </div>
+      </section>
+
+      <!-- TIMER -->
+      <section class="page" id="p-timer">
+        <div class="t-ring">
+          <svg viewBox="0 0 120 120" width="120" height="120">
+            <circle cx="60" cy="60" r="52" class="r-bg"/>
+            <circle cx="60" cy="60" r="52" class="r-fg" id="ringFg" transform="rotate(-90 60 60)"/>
+          </svg>
+          <div class="t-center"><b id="pomoTime">25:00</b><span id="pomoMode">Focus</span></div>
+        </div>
+        <div class="t-mid">
+          <div class="step" data-mode="focus"><span class="lab">Work</span><b id="durFocus">25</b>
+            <button class="mini" data-step="focus" data-d="-1"><i data-icon="minus" data-size="14"></i></button>
+            <button class="mini" data-step="focus" data-d="1"><i data-icon="plus" data-size="14"></i></button></div>
+          <div class="step" data-mode="rest"><span class="lab">Break</span><b id="durRest">5</b>
+            <button class="mini" data-step="rest" data-d="-1"><i data-icon="minus" data-size="14"></i></button>
+            <button class="mini" data-step="rest" data-d="1"><i data-icon="plus" data-size="14"></i></button></div>
+          <div class="t-count" id="pomoCount">0 sessions today</div>
+        </div>
+        <div class="t-act">
+          <button class="rbtn big" id="pomoReset" title="Reset"><i data-icon="reset" data-size="16"></i></button>
+          <button class="pill primary" id="pomoToggle"><i data-icon="play" data-size="14"></i><span>Start</span></button>
+        </div>
+      </section>
+
+      <!-- REMINDERS -->
+      <section class="page" id="p-reminders">
+        <div class="r-title"><b>Reminders</b><div class="r-count"><span id="remCount">0</span></div></div>
+        <div class="r-list" id="remList"></div>
+        <div class="r-new">
+          <span class="circle ghost"></span>
+          <input id="remText" class="field" type="text" placeholder="New reminder" maxlength="200" spellcheck="false">
+          <input id="remTime" class="field time" type="time">
+          <button class="rbtn accent" id="remAdd" title="Add"><i data-icon="plus" data-size="16"></i></button>
+        </div>
+      </section>
+
+      <!-- MUSIC -->
+      <section class="page" id="p-music">
+        <div class="mu-cover" id="muCover"></div>
+        <div class="mu-info" id="muInfo">
+          <div class="mu-empty" id="muEmpty"><span id="muEmptyIcon"></span><b>Nothing playing</b><em>Play a song in YouTube Music and it shows up here.</em><button class="btn-solid" id="muYt">Open YouTube Music</button></div>
+          <div class="mu-now" id="muNow" hidden>
+            <b class="mu-title" id="muTitle"></b>
+            <span class="mu-artist" id="muArtist"></span>
+            <div class="mu-lyr" id="muLyr"><span class="lp" id="lyPrev"></span><b class="lc" id="lyCur"></b><span class="ln" id="lyNext"></span></div>
+            <div class="mu-bar"><i id="muFill"></i></div>
+            <div class="mu-times"><span id="muPos">0:00</span><span id="muState"></span><span id="muDur">0:00</span></div>
+            <div class="mu-ctl">
+              <button class="rbtn" id="muPrev" title="Previous"><i></i></button>
+              <button class="rbtn big" id="muPlay" title="Play / pause"><i></i></button>
+              <button class="rbtn" id="muNext" title="Next"><i></i></button>
+              <button class="rbtn" id="muLyrBtn" title="Lyrics"><i></i></button>
+              <button class="rbtn" id="muOpen" title="Open YouTube Music"><i></i></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SHELF -->
+      <section class="page" id="p-shelf">
+        <div class="sh-head">
+          <div class="seg"><button class="on">Clipboard <em id="clipCount">0</em></button></div>
+          <div class="row">
+            <button class="rbtn" id="clipPause" title="Pause capture"><i data-icon="pause" data-size="14"></i></button>
+            <button class="rbtn" id="clipClear" title="Clear all"><i data-icon="trash" data-size="15"></i></button>
+          </div>
+        </div>
+        <div class="cards" id="clipList"></div>
+      </section>
+
+      <!-- CALENDAR -->
+      <section class="page" id="p-calendar">
+        <div class="cal-l">
+          <div class="cal-head">
+            <b id="calTitle"></b>
+            <div class="row">
+              <button class="mini" id="calPrev"><i data-icon="left" data-size="15"></i></button>
+              <button class="mini" id="calNext"><i data-icon="right" data-size="15"></i></button>
+            </div>
+          </div>
+          <div class="cal-grid" id="calGrid"></div>
+        </div>
+        <div class="cal-r">
+          <div class="ev-title" id="evTitle"></div>
+          <div class="ev-add"><i data-icon="plus" data-size="14"></i><input id="evText" type="text" placeholder="Add event · e.g. Dinner 20:00" maxlength="200" spellcheck="false"></div>
+          <div class="ev-list" id="evList"></div>
+          <div class="worlds" id="worlds"></div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="page" id="p-settings">
+        <div class="set">
+          <div class="set-row"><div><b>Look</b><span>Notch style</span></div>
+            <div class="seg" id="segTheme"><button data-v="black">Black</button><button data-v="glass">Glass</button><button data-v="clear">Clear</button></div></div>
+          <div class="set-row"><div><b>Clock</b><span>12 or 24 hour</span></div>
+            <div class="seg" id="segClock"><button data-v="12">12h</button><button data-v="24">24h</button></div></div>
+          <div class="set-row"><div><b>Start with Windows</b><span>Launch when you sign in</span></div>
+            <button class="switch" id="swLogin"><i></i></button></div>
+          <div class="set-row"><div><b>Keep open</b><span>Ctrl+Alt+I</span></div>
+            <button class="switch" id="swPin"><i></i></button></div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+  <!-- alert pill -->
+  <div class="alertc">
+    <div class="a-icon" id="aIcon"></div>
+    <div class="a-text"><b id="aTitle"></b><span id="aSub"></span></div>
+    <div class="a-val" id="aVal"></div>
+  </div>
+
+  <div class="aura" id="aura"></div>
+  <div class="rim"></div>
+</div>
+<script src="icons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
