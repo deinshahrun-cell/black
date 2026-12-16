@@ -4,6 +4,10 @@ A notch-style "island" overlay for the top-center of your Windows screen. Hover 
 
 Inspired by [Isle](https://github.com/zickrian/isle) by zickrian (a GNOME-only app). This is an independent Windows reimplementation built with Electron: the code is new, and the icons are from [Remix Icon](https://remixicon.com). It shares the idea and the general look.
 
+![Black demo](docs/demo.gif)
+
+[Watch the full demo video](docs/demo.mp4)
+
 > Status: community-driven and rough in places. Issues and pull requests are very welcome.
 
 ## Features
