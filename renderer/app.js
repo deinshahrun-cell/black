@@ -644,6 +644,31 @@
     isle.musicCmd(c);
     if (c === 'playpause' && music) { music.pos = musicPos(); music.at = Date.now(); music.playing = !music.playing; renderMusic(); renderSigns(); }
   };
+  // volume of the YouTube Music player only
+  const volBar = $('#muVol'); const volWrap = $('#muVolWrap'); const muteBtn = $('#muMute');
+  let volDrag = false; let volSent = 0;
+  const volGlyph = (v, m) => icon(m || v <= 0.001 ? 'volume-mute' : v < 0.5 ? 'volume-down' : 'volume-up', 18);
+  function renderVol() {
+    const has = !!music && typeof music.vol === 'number';
+    volWrap.hidden = !has;
+    if (!has || volDrag) return;
+    $('#muVol i').style.width = `${(music.muted ? 0 : music.vol) * 100}%`;
+    muteBtn.firstElementChild.innerHTML = volGlyph(music.vol, music.muted);
+  }
+  const volFrac = (e) => { const r = volBar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+  const setVol = (f, final) => {
+    $('#muVol i').style.width = `${f * 100}%`;
+    muteBtn.firstElementChild.innerHTML = volGlyph(f, false);
+    if (music) { music.vol = f; music.muted = false; }
+    const t = Date.now();
+    if (final || t - volSent > 80) { volSent = t; isle.musicVol(f); }
+  };
+  volBar.addEventListener('pointerdown', (e) => { if (!music) return; volDrag = true; volBar.classList.add('drag'); volBar.setPointerCapture(e.pointerId); setVol(volFrac(e), false); });
+  volBar.addEventListener('pointermove', (e) => { if (volDrag) setVol(volFrac(e), false); });
+  volBar.addEventListener('pointerup', (e) => { if (!volDrag) return; volDrag = false; volBar.classList.remove('drag'); setVol(volFrac(e), true); });
+  volBar.addEventListener('pointercancel', () => { volDrag = false; volBar.classList.remove('drag'); });
+  muteBtn.addEventListener('click', () => { if (!music) return; music.muted = !music.muted; musicCmd('mute'); renderVol(); });
+
   // seek bar: click or drag to jump inside the song
   const bar = $('.mu-bar');
   const frac = (e) => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
@@ -688,7 +713,7 @@
     }
   }, 300);
   isle.on('music', async (m) => {
-    if (!m) { music = null; musicFirst = false; renderMusic(); renderLyrics(); renderSigns(); return; }
+    if (!m) { music = null; musicFirst = false; renderMusic(); renderLyrics(); renderSigns(); renderVol(); return; }
     const was = music;
     const sameTrack = was && was.key === m.key;
     if (!sameTrack) musicId += 1;
@@ -699,6 +724,7 @@
       if (c && music && music.key === m.key) { music.cover = c.url; music.color = c.color; music.col = c.col; }
     }
     renderMusic();
+    renderVol();
     renderLyrics();
     loadLyrics();
     renderSigns();

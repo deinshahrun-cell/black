@@ -240,13 +240,14 @@ const YT_STATE = `(() => {
   if (!v || !md || !md.title) return null;
   const a = md.artwork || [];
   return { title: md.title, artist: md.artist || '', album: md.album || '', art: a.length ? a[a.length - 1].src : '',
-    playing: !v.paused && !v.ended, pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0, host: location.hostname };
+    playing: !v.paused && !v.ended, vol: v.volume, muted: v.muted, pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0, host: location.hostname };
 })()`;
 const ytCtl = (cmd) => `(async (c) => {
   const q = (sel, root) => (root || document).querySelector(sel);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const v = q('video');
   if (c === 'playpause') { if (v) { if (v.paused) v.play(); else v.pause(); } return 'pp'; }
+  if (c === 'mute') { if (v) v.muted = !v.muted; return 'mute'; }
   const next = c === 'next';
   const title = () => (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || '';
   // an ad is playing: next/previous are locked then, so the press skips the ad instead
@@ -346,7 +347,7 @@ async function pollYT() {
   try { r = await ytWin.webContents.executeJavaScript(YT_STATE, true); } catch (_) { r = null; }
   if (!r) { if (ytData) { ytData = null; emitMusic(); } return; }
   const key = `yt|${r.title}|${r.artist}`;
-  ytData = { key, app: r.host.startsWith('music.') ? 'YouTube Music' : 'YouTube', title: r.title, artist: r.artist, album: r.album, playing: r.playing, pos: r.pos, dur: r.dur, at: Date.now() };
+  ytData = { key, app: r.host.startsWith('music.') ? 'YouTube Music' : 'YouTube', title: r.title, artist: r.artist, album: r.album, playing: r.playing, vol: r.vol, muted: r.muted, pos: r.pos, dur: r.dur, at: Date.now() };
   if (r.art && r.art !== ytArt) {
     ytArt = r.art;
     try {
@@ -583,6 +584,15 @@ ipcMain.on('music-cmd', (_e, cmd) => {
   }
   if (!anyMusic || !musicProc || !musicProc.stdin || !musicProc.stdin.writable) return;
   try { musicProc.stdin.write(`${cmd}\n`); } catch (_) { /* ignore */ }
+});
+// volume of the YouTube Music player only (the Windows system volume is not touched)
+ipcMain.on('music-vol', (_e, f) => {
+  if (!Number.isFinite(f) || musicSource() !== ytData || !ytData || !ytWin || ytWin.isDestroyed()) return;
+  const x = Math.min(1, Math.max(0, f));
+  ytWin.webContents.executeJavaScript(`((f) => { const v = document.querySelector('video'); const mp = document.getElementById('movie_player');
+    if (mp && mp.setVolume) { mp.setVolume(Math.round(f * 100)); if (f > 0 && mp.unMute) mp.unMute(); }
+    if (v) { v.volume = f; if (f > 0) v.muted = false; } return 1; })(${x})`, true)
+    .then(() => setTimeout(pollYT, 250)).catch((e) => log(`youtube volume: ${e && e.message}`));
 });
 ipcMain.on('music-seek', (_e, f) => {
   if (!Number.isFinite(f) || musicSource() !== ytData || !ytData || !ytWin || ytWin.isDestroyed()) return;

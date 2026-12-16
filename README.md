@@ -12,7 +12,7 @@ Inspired by [Isle](https://github.com/zickrian/isle) by zickrian (a GNOME-only a
 
 ## Download (Windows 10/11, no install needed)
 
-[**Download Black-Windows.zip**](https://drive.google.com/file/d/15Bs7Xh7Xe2KxF7KII2RUMSh1MZXiGMy4/view?usp=drive_link) (116 MB, v1.15.1)
+[**Download Black-Windows.zip**](https://drive.google.com/file/d/15Bs7Xh7Xe2KxF7KII2RUMSh1MZXiGMy4/view?usp=drive_link) (116 MB)
 
 Unzip it, then run `Black.exe`. Windows may say "protected your PC" because the app is not code-signed: right-click the zip before extracting, choose Properties, tick **Unblock**, then Apply. Or choose More info, then Run anyway.
 
@@ -21,7 +21,7 @@ Unzip it, then run `Black.exe`. Windows may say "protected your PC" because the 
 - Notch that always sits flush with the top of the screen; expands into a floating card on hover.
 - Three looks: **Black**, **Glass** and **Clear** (liquid-glass blur with edge lensing).
 - Live glass: Glass and Clear follow the screen behind the island in real time while it is closed, so there is no render wait (tray: "Live glass"). Black shows up normally in screen recordings.
-- Music: plays through **YouTube Music in its own window** (free, no account tied to Black), with cover art, real audio-level equalizer, prev/play/next, and synced lyrics from [LRCLIB](https://lrclib.net).
+- Music: plays through **YouTube Music in its own window** (free, no account tied to Black), with cover art, real audio-level equalizer, prev/play/next, a seek bar and a volume slider for the player only (the Windows volume is not touched), and synced lyrics from [LRCLIB](https://lrclib.net).
 - Best-effort ad blocking in the YouTube Music window (tray: "Block ads in YouTube Music"). YouTube changes its ads often, so this can stop working and needs upkeep.
 - Optional: follow other music apps through Windows media controls (tray menu, "Also follow other music apps").
 - Focus timer, reminders, clipboard history shelf, calendar, CPU/memory stats.

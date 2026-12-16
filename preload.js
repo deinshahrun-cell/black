@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('isle', {
   ytOpen: () => send('yt-open'),
   musicCmd: (c) => send('music-cmd', String(c)),
   musicSeek: (f) => send('music-seek', Number(f)),
+  musicVol: (f) => send('music-vol', Number(f)),
   setLive: (v) => send('set-live', !!v),
   setShape: (a) => send('set-shape', a),
   setGeom: (w, h, top) => send('set-geom', w, h, top),
