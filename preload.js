@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const send = (ch, ...a) => ipcRenderer.send(ch, ...a);
-const CHANNELS = ['hover', 'blur', 'toggle', 'tab', 'stats', 'clips', 'reminders', 'fired', 'flash', 'clip-paused', 'bg', 'music', 'levels', 'glass-pref'];
+const CHANNELS = ['hover', 'blur', 'toggle', 'tab', 'stats', 'clips', 'reminders', 'fired', 'flash', 'clip-paused', 'bg', 'music', 'levels', 'glass-pref', 'game', 'peek'];
 
 contextBridge.exposeInMainWorld('isle', {
   ready: () => send('ready'),

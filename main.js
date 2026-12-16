@@ -24,11 +24,14 @@ try {
 const modeFile = () => path.join(app.getPath('userData'), 'black-mode.json');
 let live = false;
 let adblock = true; // block ads in the YouTube Music window
+let gameHide = true; // hide the island while a fullscreen app (a game) is in front
+let gameKey = 'F3'; // pressed while hidden: shows the island for a few seconds
+const GAME_KEYS = ['F3', 'F4', 'F6', 'F8', 'F9', 'F10', 'Control+Alt+B'];
 let liveGlassPref = true; // glass follows the screen live (the island is then hidden from screen capture)
 let anyMusic = false; // false: Black follows only its own YouTube Music window and ignores every other app
-try { const m = JSON.parse(fs.readFileSync(modeFile(), 'utf8')); live = !!m.live; anyMusic = !!m.anyMusic; adblock = m.adblock !== false; liveGlassPref = m.liveGlass !== false; } catch (_) { /* defaults */ }
+try { const m = JSON.parse(fs.readFileSync(modeFile(), 'utf8')); live = !!m.live; anyMusic = !!m.anyMusic; adblock = m.adblock !== false; liveGlassPref = m.liveGlass !== false; gameHide = m.gameHide !== false; if (GAME_KEYS.includes(m.gameKey)) gameKey = m.gameKey; } catch (_) { /* defaults */ }
 live = false; // the acrylic "Live" look was retired: Glass now follows the screen live
-const saveMode = () => { try { fs.writeFileSync(modeFile(), JSON.stringify({ live, anyMusic, adblock, liveGlass: liveGlassPref })); } catch (_) { /* ignore */ } };
+const saveMode = () => { try { fs.writeFileSync(modeFile(), JSON.stringify({ live, anyMusic, adblock, liveGlass: liveGlassPref, gameHide, gameKey })); } catch (_) { /* ignore */ } };
 // Current island geometry, reported by the renderer (drives hover hit-testing).
 let geom = { w: 152, h: 32, top: 0 };
 
@@ -113,20 +116,74 @@ function createWindow() {
 
 // ---------- hover detection (works even when the window is click-through) ----------
 function pollHover() {
-  if (!win || win.isDestroyed() || !visible) return;
+  if (peeking && Date.now() > peekEnd) { if (hovering) peekEnd = Date.now() + 2000; else endPeek(); }
+  if (!win || win.isDestroyed() || !visible || (gameHidden && !peeking)) return;
   const p = screen.getCursorScreenPoint();
   const b = win.getBounds();
   const m = 6;
   const x0 = b.x + (b.width - geom.w) / 2;
   const y0 = b.y + geom.top;
   const inside = p.x >= x0 - m && p.x <= x0 + geom.w + m && p.y >= Math.max(b.y, y0 - m) && p.y <= y0 + geom.h + m;
-  if (glassOn && !glassLive && !inside && !capBusy && geom.h < 60 && Date.now() - lastSnap > 8000
+  if (glassOn && !glassLive && !gameHidden && !inside && !capBusy && geom.h < 60 && Date.now() - lastSnap > 8000
       && Math.abs(p.x - (b.x + b.width / 2)) < 280 && p.y >= b.y && p.y < b.y + 120) snapshot();
   if (inside !== hovering) {
     hovering = inside;
     win.setIgnoreMouseEvents(!inside);
     send('hover', inside);
   }
+}
+
+// ---------- game mode: hide behind fullscreen apps, a key brings the island back for a moment ----------
+let gameHidden = false;
+let peeking = false;
+let peekEnd = 0;
+let gameStreak = 0;
+let fsCheck = () => false;
+function setGameHidden(v) {
+  if (v === gameHidden || !win || win.isDestroyed()) return;
+  gameHidden = v;
+  peeking = false;
+  if (v) {
+    hovering = false;
+    try { win.setIgnoreMouseEvents(true); } catch (_) { /* ignore */ }
+    send('hover', false);
+    send('game', true);
+    win.hide();
+    try { if (!globalShortcut.register(gameKey, gamePeek)) log(`game key ${gameKey} is taken by another app`); } catch (e) { log(`game key: ${e && e.message}`); }
+  } else {
+    try { globalShortcut.unregister(gameKey); } catch (_) { /* ignore */ }
+    send('game', false);
+    if (visible) { place(); win.showInactive(); }
+  }
+}
+function gamePeek() {
+  if (!gameHidden || !visible || !win || win.isDestroyed()) return;
+  if (peeking) { endPeek(); return; }
+  peeking = true;
+  peekEnd = Date.now() + 7000;
+  place();
+  win.showInactive();
+  send('peek', 7000);
+}
+function endPeek() {
+  peeking = false;
+  send('peek', 0);
+  setTimeout(() => { if (gameHidden && !peeking && win && !win.isDestroyed()) win.hide(); }, 700);
+}
+function setGameKey(k) {
+  if (!GAME_KEYS.includes(k) || k === gameKey) return;
+  if (gameHidden) { try { globalShortcut.unregister(gameKey); globalShortcut.register(k, gamePeek); } catch (_) { /* ignore */ } }
+  gameKey = k;
+  saveMode();
+  try { if (tray) tray.setContextMenu(buildTrayMenu()); } catch (_) { /* ignore */ }
+}
+function pollGame() {
+  if (!gameHide) { if (gameHidden) setGameHidden(false); return; }
+  let fs2 = null;
+  try { fs2 = fsCheck(); } catch (e) { log(`fullscreen check: ${e && e.message}`); }
+  if (fs2 === null) return; // Black itself is in front, or Windows could not say: keep things as they are
+  if (fs2 === gameHidden) { gameStreak = 0; return; }
+  if (++gameStreak >= 2) { gameStreak = 0; setGameHidden(fs2); } // two reads in a row, so a quick alt-tab does not flicker
 }
 
 // ---------- glass: one snapshot of what is behind the island ----------
@@ -446,7 +503,7 @@ function buildTrayMenu() {
       label: visible ? 'Hide island' : 'Show island',
       click: () => {
         visible = !visible;
-        if (visible) { place(); win.showInactive(); } else { win.hide(); }
+        if (visible) { if (!gameHidden) { place(); win.showInactive(); } } else { win.hide(); }
         tray.setContextMenu(buildTrayMenu());
       },
     },
@@ -456,6 +513,16 @@ function buildTrayMenu() {
       type: 'checkbox',
       checked: liveGlassPref,
       click: (item) => setLiveGlassPref(item.checked),
+    },
+    {
+      label: 'Hide in fullscreen apps',
+      type: 'checkbox',
+      checked: gameHide,
+      click: (item) => { gameHide = item.checked; saveMode(); pollGame(); },
+    },
+    {
+      label: 'Show key in fullscreen apps',
+      submenu: GAME_KEYS.map((k) => ({ label: k.replace('Control', 'Ctrl'), type: 'radio', checked: gameKey === k, click: () => setGameKey(k) })),
     },
     {
       label: 'Block ads in YouTube Music',
@@ -668,7 +735,7 @@ app.whenReady().then(() => {
   tray.setToolTip('Black');
   tray.setContextMenu(buildTrayMenu());
 
-  globalShortcut.register('Control+Alt+I', () => send('toggle'));
+  globalShortcut.register('Control+Alt+I', () => { if (gameHidden) gamePeek(); else send('toggle'); });
   globalShortcut.register('Control+Alt+V', () => send('tab', 'shelf'));
   globalShortcut.register('Control+Alt+F', () => send('tab', 'timer'));
 
@@ -676,6 +743,8 @@ app.whenReady().then(() => {
   screen.on('display-added', () => win && place());
   screen.on('display-removed', () => win && place());
 
+  try { fsCheck = require('./helpers/fsdetect')(screen, process.pid, log); } catch (e) { log(`fullscreen detection: ${e && e.message}`); }
+  setInterval(pollGame, 600);
   setInterval(pollHover, 40);
   startMusic();
   setInterval(pollYT, 1000);

@@ -365,7 +365,9 @@
       liveTick();
     } catch (e) { stopLive(true); } finally { live.starting = false; }
   }
+  let gameHid = false; // a fullscreen app is in front: no screen capture, nothing to draw
   function syncLive() {
+    if (gameHid) return;
     if (cfg.theme === 'glass' || cfg.theme === 'clear') startLive(); else if (live.on) stopLive(false);
   }
   isle.on('glass-pref', () => { if (live.on) stopLive(false); syncLive(); });
@@ -413,6 +415,8 @@
   isle.on('hover', (v) => { hover = v; evaluate(); });
   isle.on('blur', () => { if (document.activeElement) document.activeElement.blur(); evaluate(); });
   isle.on('toggle', () => setPinned(!pinned));
+  isle.on('game', (on) => { gameHid = !!on; if (on) { stopLive(false); setPinned(false); } else syncLive(); });
+  isle.on('peek', (ms) => peek(Math.max(0, +ms || 0)));
   $('#pinBtn').addEventListener('click', () => setPinned(!pinned));
   $('#swPin').addEventListener('click', () => setPinned(!pinned));
   document.addEventListener('focusout', () => setTimeout(evaluate, 0));
