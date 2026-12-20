@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('isle', {
   musicCmd: (c) => send('music-cmd', String(c)),
   musicSeek: (f) => send('music-seek', Number(f)),
   musicVol: (f) => send('music-vol', Number(f)),
+  power: (a) => send('power', String(a)),
   appsWatch: (v) => send('apps-watch', !!v),
   appFocus: (id) => send('app-focus', Number(id)),
   appClose: (id) => send('app-close', Number(id)),

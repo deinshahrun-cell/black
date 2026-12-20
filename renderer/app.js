@@ -853,10 +853,26 @@
     $$('.page').forEach((p) => p.classList.toggle('active', p.id === `p-${name}`));
     if (name === 'apps') apRender();
     $('#gearBtn').classList.toggle('on', name === 'settings');
-    try { localStorage.setItem('isle.tab', name); } catch (_) { /* ignore */ }
+    $('#pwrBtn').classList.toggle('on', name === 'power');
+    if (name !== 'power') { try { localStorage.setItem('isle.tab', name); } catch (_) { /* ignore */ } }
   }
   $$('#tabs .tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
   $('#gearBtn').addEventListener('click', () => showTab($('#p-settings').classList.contains('active') ? 'home' : 'settings'));
+  $('#pwrBtn').addEventListener('click', () => showTab($('#p-power').classList.contains('active') ? 'home' : 'power'));
+  // power: restart and shut down need a second click within 3 s
+  $$('.pw-t').forEach((b) => {
+    const label = b.querySelector('span').textContent; let t = null;
+    const disarm = () => { clearTimeout(t); b.classList.remove('arm'); b.querySelector('span').textContent = label; };
+    b.addEventListener('click', () => {
+      if (b.dataset.confirm && !b.classList.contains('arm')) {
+        b.classList.add('arm'); b.querySelector('span').textContent = 'Click again to confirm';
+        t = setTimeout(disarm, 3000); return;
+      }
+      disarm();
+      isle.power(b.dataset.act);
+    });
+    b.addEventListener('mouseleave', disarm);
+  });
   isle.on('tab', (name) => { showTab(name); peek(6000); });
   try { showTab(localStorage.getItem('isle.tab') || 'home'); } catch (_) { showTab('home'); }
 

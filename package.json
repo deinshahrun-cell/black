@@ -1,7 +1,7 @@
 {
   "name": "black-win",
   "productName": "Black",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "description": "A notch overlay for the top of your Windows screen: clock, focus timer, reminders, clipboard history, system stats.",
   "main": "main.js",
   "scripts": {

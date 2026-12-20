@@ -220,6 +220,21 @@ function addPin(p) {
   store.pins.push({ path: p, exe, name: pinName(p) });
   save();
 }
+ipcMain.on('power', (_e, a) => {
+  if (process.platform !== 'win32') return;
+  const cp = require('child_process');
+  const run = (cmd, args) => cp.execFile(cmd, args, { windowsHide: true }, (err) => { if (err) log(`power ${a}: ${err.message}`); });
+  if (a === 'restart') run('shutdown', ['/r', '/t', '0']);
+  else if (a === 'shutdown') run('shutdown', ['/s', '/t', '0']);
+  else if (a === 'lock') run('rundll32.exe', ['user32.dll,LockWorkStation']);
+  else if (a === 'taskmgr') {
+    try {
+      const c = cp.spawn('taskmgr.exe', [], { detached: true, stdio: 'ignore' });
+      c.on('error', () => shell.openPath('taskmgr.exe'));
+      c.unref();
+    } catch (e) { log(`taskmgr: ${e && e.message}`); }
+  }
+});
 ipcMain.on('apps-watch', (_e, on) => {
   appsWatch = !!on;
   if (appsWatch) { iconsSent = new Set(); pollApps(); }
