@@ -762,6 +762,87 @@
     }).catch(() => {});
   }
 
+  // ================= apps: a taskbar (open windows + pinned launchers) =================
+  const ap = { wins: [], pins: [], icons: {}, tiles: new Map(), sig: '' };
+  const AP_HINT = 'Click: switch or minimize · Middle-click: close · Right-click: pin or unpin';
+  const exeKey = (s) => (s || '').toLowerCase();
+  const apName = (exe) => (exe || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+  function apRender() {
+    const grid = $('#apGrid');
+    const used = new Set();
+    const list = [];
+    for (const p of ap.pins) {
+      const w = ap.wins.find((x) => exeKey(x.exe) === exeKey(p.exe) && !used.has(x.id));
+      if (w) used.add(w.id);
+      list.push({ key: `p:${exeKey(p.exe)}`, exe: p.exe, name: p.name, title: w ? w.title : p.name, win: w || null, pin: p });
+    }
+    for (const w of ap.wins) if (!used.has(w.id)) list.push({ key: `w:${w.id}`, exe: w.exe, name: apName(w.exe) || w.title, title: w.title, win: w, pin: null });
+    list.push({ key: 'add', add: true });
+    const keep = new Set(list.map((t) => t.key));
+    for (const [k, el] of ap.tiles) if (!keep.has(k)) { el.remove(); ap.tiles.delete(k); }
+    let prev = null;
+    for (const t of list) {
+      let el = ap.tiles.get(t.key);
+      if (!el) {
+        el = document.createElement('button');
+        el.className = 'ap-t'; el.dataset.key = t.key;
+        ap.tiles.set(t.key, el);
+      }
+      el._t = t;
+      if (t.add) { if (!el.firstChild) { el.classList.add('add'); el.innerHTML = icon('plus', 22); } el.title = 'Pin an app'; }
+      else {
+        const w = t.win;
+        el.classList.toggle('act', !!(w && w.act));
+        el.classList.toggle('min', !!(w && w.min));
+        el.classList.toggle('off', !w);
+        el.title = t.title;
+        const src = ap.icons[t.exe] || '';
+        const want = src ? `i:${src.length}` : `l:${(t.name || '?')[0]}`;
+        if (el._v !== want) {
+          el._v = want;
+          el.innerHTML = '';
+          if (src) { const im = document.createElement('img'); im.src = src; im.draggable = false; el.appendChild(im); }
+          else { const s = document.createElement('span'); s.className = 'ph'; s.textContent = (t.name || '?')[0].toUpperCase(); el.appendChild(s); }
+          const d = document.createElement('i'); d.className = 'dot'; el.appendChild(d);
+        }
+      }
+      // keep the order without touching tiles that are already in place (a click must never land on a rebuilt tile)
+      const at = prev ? prev.nextSibling : grid.firstChild;
+      if (at !== el) grid.insertBefore(el, at);
+      prev = el;
+    }
+  }
+  $('#apGrid').addEventListener('click', (e) => {
+    const el = e.target.closest('.ap-t'); if (!el || !el._t) return;
+    const t = el._t;
+    if (t.add) isle.pinBrowse(); else if (t.win) isle.appFocus(t.win.id); else if (t.pin) isle.pinLaunch(t.pin.path);
+  });
+  $('#apGrid').addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+  $('#apGrid').addEventListener('auxclick', (e) => {
+    if (e.button !== 1) return;
+    const el = e.target.closest('.ap-t'); if (el && el._t && el._t.win) isle.appClose(el._t.win.id);
+  });
+  $('#apGrid').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const el = e.target.closest('.ap-t'); if (el && el._t && !el._t.add && el._t.exe) isle.pinToggle(el._t.exe);
+  });
+  const setHint = (h) => { $('#apHint').innerHTML = h; };
+  $('#apGrid').addEventListener('mouseover', (e) => {
+    const el = e.target.closest('.ap-t'); if (!el || !el._t) return;
+    const t = el._t;
+    const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    setHint(t.add ? '<b>Pin an app</b> to launch it from here' : `<b>${esc(t.title)}</b>${t.pin ? ' · pinned' : ''}${t.win ? '' : ' · not running'}`);
+  });
+  $('#apGrid').addEventListener('mouseleave', () => setHint(AP_HINT));
+  setHint(AP_HINT);
+  isle.on('apps', (d) => { ap.wins = d.wins || []; ap.pins = d.pins || []; if ($('#p-apps').classList.contains('active')) apRender(); });
+  isle.on('app-icon', (p, url) => { ap.icons[p] = url; if ($('#p-apps').classList.contains('active')) apRender(); });
+  let apWatching = false;
+  setInterval(() => {
+    const on = $('#p-apps').classList.contains('active') && state !== 'compact';
+    if (on !== apWatching) { apWatching = on; isle.appsWatch(on); }
+  }, 400);
+
   // ================= tabs =================
   function showTab(name) {
     $$('#tabs .tab').forEach((t) => {
@@ -770,6 +851,7 @@
       t.firstElementChild.innerHTML = icon(t.dataset.ico + (on ? '-fill' : ''), 18);
     });
     $$('.page').forEach((p) => p.classList.toggle('active', p.id === `p-${name}`));
+    if (name === 'apps') apRender();
     $('#gearBtn').classList.toggle('on', name === 'settings');
     try { localStorage.setItem('isle.tab', name); } catch (_) { /* ignore */ }
   }

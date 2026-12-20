@@ -1,5 +1,5 @@
 const {
-  app, BrowserWindow, ipcMain, screen, clipboard, Tray, Menu, Notification, globalShortcut, nativeImage, desktopCapturer, dialog, net, session,
+  app, BrowserWindow, ipcMain, screen, clipboard, Tray, Menu, Notification, globalShortcut, nativeImage, desktopCapturer, dialog, net, session, shell,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -37,7 +37,7 @@ let geom = { w: 152, h: 32, top: 0 };
 
 let win = null;
 let tray = null;
-let store = { clips: [], reminders: [] };
+let store = { clips: [], reminders: [], pins: [] };
 let hovering = false;
 let clipPaused = false;
 let visible = true;
@@ -60,6 +60,7 @@ function load() {
     const j = JSON.parse(fs.readFileSync(dataFile(), 'utf8'));
     store.clips = (Array.isArray(j.clips) ? j.clips : []).map((c) => (typeof c === 'string' ? { t: c, at: Date.now() } : c)).filter((c) => c && typeof c.t === 'string');
     store.reminders = Array.isArray(j.reminders) ? j.reminders : [];
+    store.pins = Array.isArray(j.pins) ? j.pins.filter((p) => p && typeof p.path === 'string' && typeof p.exe === 'string').slice(0, 40) : [];
   } catch (_) { /* first run */ }
 }
 function save() {
@@ -185,6 +186,72 @@ function pollGame() {
   if (fs2 === gameHidden) { gameStreak = 0; return; }
   if (++gameStreak >= 2) { gameStreak = 0; setGameHidden(fs2); } // two reads in a row, so a quick alt-tab does not flicker
 }
+
+// ---------- apps: the island as a taskbar (open windows + pinned launchers) ----------
+let winApi = { ok: false, list: () => [], focus: () => false, minimize: () => false, close: () => false, foreground: () => 0 };
+let appsWatch = false;
+let appsList = [];
+let lastFgApp = 0;
+const iconCache = new Map(); // exe path -> data url
+const iconAsked = new Set();
+let iconsSent = new Set();
+function pollApps() {
+  if (!appsWatch || !winApi.ok || gameHidden || !visible) return;
+  let wins;
+  try { wins = winApi.list(); } catch (e) { log(`apps: ${e && e.message}`); return; }
+  appsList = wins;
+  const fg = winApi.foreground();
+  if (wins.some((w) => w.id === fg)) lastFgApp = fg; else if (!wins.some((w) => w.id === lastFgApp)) lastFgApp = 0;
+  const paths = new Set([...wins.map((w) => w.exe), ...store.pins.map((p) => p.exe)].filter(Boolean));
+  for (const p of paths) {
+    if (!iconCache.has(p) && !iconAsked.has(p)) {
+      iconAsked.add(p);
+      app.getFileIcon(p, { size: 'large' }).then((img) => { if (!img.isEmpty()) iconCache.set(p, img.toDataURL()); }).catch(() => { /* letter tile instead */ });
+    }
+    if (iconCache.has(p) && !iconsSent.has(p)) { iconsSent.add(p); send('app-icon', p, iconCache.get(p)); }
+  }
+  send('apps', { wins: wins.map((w) => ({ id: w.id, title: w.title.slice(0, 120), exe: w.exe, min: w.min, act: w.id === lastFgApp })), pins: store.pins });
+}
+const pinName = (p) => path.basename(p, path.extname(p));
+function addPin(p) {
+  let exe = p;
+  try { if (/\.lnk$/i.test(p)) exe = shell.readShortcutLink(p).target || p; } catch (_) { /* keep the shortcut itself */ }
+  if (store.pins.some((x) => x.exe.toLowerCase() === exe.toLowerCase())) return;
+  store.pins.push({ path: p, exe, name: pinName(p) });
+  save();
+}
+ipcMain.on('apps-watch', (_e, on) => {
+  appsWatch = !!on;
+  if (appsWatch) { iconsSent = new Set(); pollApps(); }
+});
+ipcMain.on('app-focus', (_e, id) => {
+  const w = appsList.find((x) => x.id === id);
+  if (!w) return;
+  if (w.id === lastFgApp && !w.min) winApi.minimize(w.id); else winApi.focus(w.id);
+  setTimeout(pollApps, 250);
+});
+ipcMain.on('app-close', (_e, id) => {
+  if (appsList.some((x) => x.id === id)) { winApi.close(id); setTimeout(pollApps, 500); }
+});
+ipcMain.on('pin-toggle', (_e, exe) => {
+  if (typeof exe !== 'string' || !exe) return;
+  const i = store.pins.findIndex((x) => x.exe.toLowerCase() === exe.toLowerCase());
+  if (i >= 0) store.pins.splice(i, 1); else addPin(exe);
+  save();
+  pollApps();
+});
+ipcMain.on('pin-launch', (_e, p) => {
+  const pin = store.pins.find((x) => x.path === p);
+  if (!pin) return;
+  shell.openPath(pin.path).then((err) => { if (err) log(`launch ${pin.path}: ${err}`); });
+  setTimeout(pollApps, 1500);
+});
+ipcMain.on('pin-browse', async () => {
+  try {
+    const r = await dialog.showOpenDialog({ title: 'Pin an app', properties: ['openFile'], filters: [{ name: 'Apps', extensions: ['exe', 'lnk'] }] });
+    if (!r.canceled && r.filePaths[0]) { addPin(r.filePaths[0]); pollApps(); }
+  } catch (e) { log(`pin: ${e && e.message}`); }
+});
 
 // ---------- glass: one snapshot of what is behind the island ----------
 // The capture includes the small resting notch (or the alert pill); the renderer paints that patch out of the picture,
@@ -738,13 +805,16 @@ app.whenReady().then(() => {
   globalShortcut.register('Control+Alt+I', () => { if (gameHidden) gamePeek(); else send('toggle'); });
   globalShortcut.register('Control+Alt+V', () => send('tab', 'shelf'));
   globalShortcut.register('Control+Alt+F', () => send('tab', 'timer'));
+  globalShortcut.register('Control+Alt+A', () => { if (!gameHidden) send('tab', 'apps'); });
 
   screen.on('display-metrics-changed', () => win && place());
   screen.on('display-added', () => win && place());
   screen.on('display-removed', () => win && place());
 
   try { fsCheck = require('./helpers/fsdetect')(screen, process.pid, log); } catch (e) { log(`fullscreen detection: ${e && e.message}`); }
+  try { winApi = require('./helpers/winlist')(process.pid, log); } catch (e) { log(`window list: ${e && e.message}`); }
   setInterval(pollGame, 600);
+  setInterval(pollApps, 1000);
   setInterval(pollHover, 40);
   startMusic();
   setInterval(pollYT, 1000);

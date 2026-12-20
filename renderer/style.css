@@ -383,3 +383,21 @@ body.glass .card .x, body.clear .card .x, body.live .card .x { background: rgba(
 .mu-lyr .lc.pop { animation: lypop .24s ease-out; }
 @keyframes lypop { from { opacity: .2; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .mu-lyr .lc.note { font-size: 17px; font-weight: 600; color: var(--fg2); }
+
+/* ================= apps (taskbar) ================= */
+.ap-wrap { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.ap-grid { display: grid; grid-template-columns: repeat(auto-fill, 56px); gap: 8px; align-content: start; justify-content: start; overflow-y: auto; flex: 1; min-height: 0; }
+.ap-grid::-webkit-scrollbar { width: 0; height: 0; }
+.ap-t { position: relative; width: 56px; height: 56px; border-radius: 16px; background: var(--s1); display: grid; place-items: center; transition: background .15s, transform .15s; }
+.ap-t:hover { background: var(--s2); transform: translateY(-1px); }
+.ap-t.act { background: rgba(255, 255, 255, .22); }
+.ap-t img { width: 34px; height: 34px; object-fit: contain; pointer-events: none; transition: opacity .15s; }
+.ap-t.min img, .ap-t.off img { opacity: .6; }
+.ap-t .ph { font-size: 19px; font-weight: 700; color: var(--fg2); pointer-events: none; }
+.ap-t .dot { position: absolute; bottom: 4px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 3px; background: #fff; opacity: .75; transition: width .2s, margin .2s; pointer-events: none; }
+.ap-t.act .dot { width: 14px; margin-left: -7px; opacity: 1; }
+.ap-t.off .dot { display: none; }
+.ap-t.add { color: var(--fg2); }
+.ap-t.add:hover { color: #fff; }
+.ap-hint { flex: none; height: 18px; font-size: 12.5px; color: var(--fg3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-hint b { color: #fff; font-weight: 600; }

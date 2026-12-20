@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const send = (ch, ...a) => ipcRenderer.send(ch, ...a);
-const CHANNELS = ['hover', 'blur', 'toggle', 'tab', 'stats', 'clips', 'reminders', 'fired', 'flash', 'clip-paused', 'bg', 'music', 'levels', 'glass-pref', 'game', 'peek'];
+const CHANNELS = ['hover', 'blur', 'toggle', 'tab', 'stats', 'clips', 'reminders', 'fired', 'flash', 'clip-paused', 'bg', 'music', 'levels', 'glass-pref', 'game', 'peek', 'apps', 'app-icon'];
 
 contextBridge.exposeInMainWorld('isle', {
   ready: () => send('ready'),
@@ -14,6 +14,12 @@ contextBridge.exposeInMainWorld('isle', {
   musicCmd: (c) => send('music-cmd', String(c)),
   musicSeek: (f) => send('music-seek', Number(f)),
   musicVol: (f) => send('music-vol', Number(f)),
+  appsWatch: (v) => send('apps-watch', !!v),
+  appFocus: (id) => send('app-focus', Number(id)),
+  appClose: (id) => send('app-close', Number(id)),
+  pinToggle: (exe) => send('pin-toggle', String(exe)),
+  pinLaunch: (p) => send('pin-launch', String(p)),
+  pinBrowse: () => send('pin-browse'),
   setLive: (v) => send('set-live', !!v),
   setShape: (a) => send('set-shape', a),
   setGeom: (w, h, top) => send('set-geom', w, h, top),
