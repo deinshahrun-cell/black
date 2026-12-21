@@ -121,10 +121,12 @@ function pollHover() {
   if (!win || win.isDestroyed() || !visible || (gameHidden && !peeking)) return;
   const p = screen.getCursorScreenPoint();
   const b = win.getBounds();
-  const m = 6;
+  const m = hovering ? 12 : 6; // a wider margin once it is open, so the pointer on the very edge cannot flip it back and forth
   const x0 = b.x + (b.width - geom.w) / 2;
   const y0 = b.y + geom.top;
-  const inside = p.x >= x0 - m && p.x <= x0 + geom.w + m && p.y >= Math.max(b.y, y0 - m) && p.y <= y0 + geom.h + m;
+  // The open card floats below the screen edge (geom.top > 0): the strip above it, up to the edge itself, still counts as inside.
+  const yTop = geom.top > 0 ? b.y : Math.max(b.y, y0 - m);
+  const inside = p.x >= x0 - m && p.x <= x0 + geom.w + m && p.y >= yTop && p.y <= y0 + geom.h + m;
   if (glassOn && !glassLive && !gameHidden && !inside && !capBusy && geom.h < 60 && Date.now() - lastSnap > 8000
       && Math.abs(p.x - (b.x + b.width / 2)) < 280 && p.y >= b.y && p.y < b.y + 120) snapshot();
   if (inside !== hovering) {
