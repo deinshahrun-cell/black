@@ -27,11 +27,13 @@ let adblock = true; // block ads in the YouTube Music window
 let gameHide = true; // hide the island while a fullscreen app (a game) is in front
 let gameKey = 'F3'; // pressed while hidden: shows the island for a few seconds
 const GAME_KEYS = ['F3', 'F4', 'F6', 'F8', 'F9', 'F10', 'Control+Alt+B'];
-let liveGlassPref = true; // glass follows the screen live (the island is then hidden from screen capture)
+let liveGlassPref = true; // glass follows the screen live
+let pos = null; // where the island was dragged to: { x: centre from the screen's left, y: its flat edge from the screen's top, flip: on the lower half, so the card opens upwards }; null = top centre
+let layout = { flip: false, float: false };
 let anyMusic = false; // false: Black follows only its own YouTube Music window and ignores every other app
-try { const m = JSON.parse(fs.readFileSync(modeFile(), 'utf8')); live = !!m.live; anyMusic = !!m.anyMusic; adblock = m.adblock !== false; liveGlassPref = m.liveGlass !== false; gameHide = m.gameHide !== false; if (GAME_KEYS.includes(m.gameKey)) gameKey = m.gameKey; } catch (_) { /* defaults */ }
+try { const m = JSON.parse(fs.readFileSync(modeFile(), 'utf8')); live = !!m.live; anyMusic = !!m.anyMusic; adblock = m.adblock !== false; liveGlassPref = m.liveGlass !== false; gameHide = m.gameHide !== false; if (GAME_KEYS.includes(m.gameKey)) gameKey = m.gameKey; if (m.pos && Number.isFinite(m.pos.x) && Number.isFinite(m.pos.y)) pos = { x: m.pos.x, y: m.pos.y, flip: !!m.pos.flip }; } catch (_) { /* defaults */ }
 live = false; // the acrylic "Live" look was retired: Glass now follows the screen live
-const saveMode = () => { try { fs.writeFileSync(modeFile(), JSON.stringify({ live, anyMusic, adblock, liveGlass: liveGlassPref, gameHide, gameKey })); } catch (_) { /* ignore */ } };
+const saveMode = () => { try { fs.writeFileSync(modeFile(), JSON.stringify({ live, anyMusic, adblock, liveGlass: liveGlassPref, gameHide, gameKey, pos })); } catch (_) { /* ignore */ } };
 // Current island geometry, reported by the renderer (drives hover hit-testing).
 let geom = { w: 152, h: 32, top: 0 };
 
@@ -70,14 +72,20 @@ const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send
 const pushClips = () => send('clips', store.clips);
 const pushReminders = () => send('reminders', store.reminders);
 
-function place() {
+const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function layoutOf() {
   const b = screen.getPrimaryDisplay().bounds;
-  win.setBounds({
-    x: Math.round(b.x + (b.width - WIN.w) / 2),
-    y: b.y,
-    width: WIN.w,
-    height: WIN.h,
-  });
+  if (!pos) return { x: b.x + Math.round((b.width - WIN.w) / 2), y: b.y, flip: false, float: false };
+  const cx = clampN(pos.x, WIN.w / 2, b.width - WIN.w / 2);
+  const wy = pos.flip ? clampN(pos.y - WIN.h, 0, b.height - WIN.h) : clampN(pos.y, 0, b.height - WIN.h);
+  const float = pos.flip ? wy < b.height - WIN.h - 1 : wy > 1; // docked = flat against the screen edge
+  return { x: b.x + Math.round(cx - WIN.w / 2), y: b.y + Math.round(wy), flip: !!pos.flip, float };
+}
+function place() {
+  const L = layoutOf();
+  layout = { flip: L.flip, float: L.float };
+  win.setBounds({ x: L.x, y: L.y, width: WIN.w, height: WIN.h });
+  send('layout', layout);
 }
 
 function createWindow() {
@@ -118,17 +126,19 @@ function createWindow() {
 // ---------- hover detection (works even when the window is click-through) ----------
 function pollHover() {
   if (peeking && Date.now() > peekEnd) { if (hovering) peekEnd = Date.now() + 2000; else endPeek(); }
-  if (!win || win.isDestroyed() || !visible || (gameHidden && !peeking)) return;
+  if (!win || win.isDestroyed() || !visible || (gameHidden && !peeking) || dragging) return;
   const p = screen.getCursorScreenPoint();
   const b = win.getBounds();
   const m = hovering ? 12 : 6; // a wider margin once it is open, so the pointer on the very edge cannot flip it back and forth
   const x0 = b.x + (b.width - geom.w) / 2;
-  const y0 = b.y + geom.top;
-  // The open card floats below the screen edge (geom.top > 0): the strip above it, up to the edge itself, still counts as inside.
-  const yTop = geom.top > 0 ? b.y : Math.max(b.y, y0 - m);
-  const inside = p.x >= x0 - m && p.x <= x0 + geom.w + m && p.y >= yTop && p.y <= y0 + geom.h + m;
+  const y0 = layout.flip ? b.y + b.height - geom.top - geom.h : b.y + geom.top;
+  // The open card floats away from the screen edge (geom.top > 0): the strip between it and the edge still counts as inside.
+  let yTop = Math.max(b.y, y0 - m);
+  let yBot = Math.min(b.y + b.height, y0 + geom.h + m);
+  if (geom.top > 0) { if (layout.flip) yBot = b.y + b.height; else yTop = b.y; }
+  const inside = p.x >= x0 - m && p.x <= x0 + geom.w + m && p.y >= yTop && p.y <= yBot;
   if (glassOn && !glassLive && !gameHidden && !inside && !capBusy && geom.h < 60 && Date.now() - lastSnap > 8000
-      && Math.abs(p.x - (b.x + b.width / 2)) < 280 && p.y >= b.y && p.y < b.y + 120) snapshot();
+      && Math.abs(p.x - (b.x + b.width / 2)) < 280 && Math.abs(p.y - (layout.flip ? b.y + b.height - 16 : b.y + 16)) < 120) snapshot();
   if (inside !== hovering) {
     hovering = inside;
     win.setIgnoreMouseEvents(!inside);
@@ -270,6 +280,64 @@ ipcMain.on('pin-browse', async () => {
   } catch (e) { log(`pin: ${e && e.message}`); }
 });
 
+// ---------- moving the island: drag it, it snaps to the screen edges and the centre, and remembers where it is ----------
+let dragging = false;
+let dragTimer = null;
+let dragOff = { x: 0, y: 0 };
+ipcMain.on('drag-start', () => {
+  if (!win || win.isDestroyed()) return;
+  const p = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  // the pointer's position relative to the resting notch, so whatever was grabbed stays under the pointer
+  const notchTop = layout.flip ? b.y + WIN.h - 32 : b.y;
+  dragOff = { x: p.x - (b.x + WIN.w / 2), y: p.y - notchTop };
+  dragging = true;
+  try { win.setIgnoreMouseEvents(false); } catch (_) { /* ignore */ }
+  clearInterval(dragTimer);
+  dragTimer = setInterval(() => {
+    const q = screen.getCursorScreenPoint();
+    const d = screen.getPrimaryDisplay().bounds;
+    const cx = clampN(q.x - dragOff.x, d.x + WIN.w / 2, d.x + d.width - WIN.w / 2);
+    const nt = clampN(q.y - dragOff.y, d.y, d.y + d.height - 32);
+    // on the lower half the island flips, so its card opens upwards and the notch can reach the bottom edge
+    const mid = d.y + d.height / 2 + (layout.flip ? -30 : 30);
+    const flip = nt + 16 > mid;
+    if (flip !== layout.flip) { layout = { flip, float: true }; send('layout', layout); }
+    const wy = flip ? nt + 32 - WIN.h : nt;
+    win.setBounds({
+      x: Math.round(cx - WIN.w / 2),
+      y: Math.round(clampN(wy, d.y, d.y + d.height - WIN.h)),
+      width: WIN.w,
+      height: WIN.h,
+    });
+  }, 12);
+});
+ipcMain.on('drag-end', () => {
+  if (!dragging) return;
+  clearInterval(dragTimer);
+  dragging = false;
+  if (!win || win.isDestroyed()) return;
+  const b = win.getBounds();
+  const d = screen.getPrimaryDisplay().bounds;
+  const SNAP = 24;
+  let x = b.x - d.x + WIN.w / 2;
+  const notchTop = layout.flip ? b.y - d.y + WIN.h - 32 : b.y - d.y; // the resting notch is 32 px tall, at the window's top (or bottom when flipped)
+  const flip = notchTop + 16 > d.height / 2;
+  let y = flip ? notchTop + 32 : notchTop;
+  if (!flip && y < SNAP) y = 0;
+  if (flip && d.height - y < SNAP) y = d.height;
+  if (Math.abs(x - d.width / 2) < SNAP) x = d.width / 2;
+  pos = (x === d.width / 2 && y === 0 && !flip) ? null : { x: Math.round(x), y: Math.round(y), flip };
+  saveMode();
+  place();
+  if (glassOn && !glassLive) snapshot(true, true);
+});
+function resetPosition() {
+  pos = null;
+  saveMode();
+  if (win && !win.isDestroyed()) { place(); if (glassOn && !glassLive) snapshot(true, true); }
+}
+
 // ---------- glass: one snapshot of what is behind the island ----------
 // The capture includes the small resting notch (or the alert pill); the renderer paints that patch out of the picture,
 // so the island never blinks. Only when the island is wide open (turning Glass on from Settings) is it hidden for the instant.
@@ -279,7 +347,7 @@ let capBusy = false;
 let lastSnap = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function snapshot(force = false, hide = false) {
-  if (!glassOn || glassLive || capBusy || !win || win.isDestroyed() || !visible) return;
+  if (dragging || !glassOn || glassLive || capBusy || !win || win.isDestroyed() || !visible) return;
   if (!force && Date.now() - lastSnap < 4000) return;
   capBusy = true;
   let srcs = null;
@@ -303,10 +371,11 @@ async function snapshot(force = false, hide = false) {
       const pad = 40;
       const x0 = Math.max(0, Math.round((b.x - d.bounds.x - pad) * sf));
       const x1 = Math.min(sz.width, Math.round((b.x - d.bounds.x + b.width + pad) * sf));
+      const y0 = Math.max(0, Math.round((b.y - d.bounds.y) * sf));
       const y1 = Math.min(sz.height, Math.round((b.y - d.bounds.y + b.height) * sf));
-      if (x1 - x0 >= 8 && y1 >= 8) {
-        const crop = s.thumbnail.crop({ x: x0, y: 0, width: x1 - x0, height: y1 });
-        send('bg', { img: crop.toJPEG(78), ox: d.bounds.x + x0 / sf - b.x, sf, w: x1 - x0, h: y1, cover: hide ? null : cover });
+      if (x1 - x0 >= 8 && y1 - y0 >= 8) {
+        const crop = s.thumbnail.crop({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+        send('bg', { img: crop.toJPEG(78), ox: d.bounds.x + x0 / sf - b.x, sf, w: x1 - x0, h: y1 - y0, cover: hide ? null : cover });
         lastSnap = Date.now();
       }
     }
@@ -598,6 +667,7 @@ function buildTrayMenu() {
       checked: liveGlassPref,
       click: (item) => setLiveGlassPref(item.checked),
     },
+    { label: 'Reset island position', click: () => resetPosition() },
     {
       label: 'Hide in fullscreen apps',
       type: 'checkbox',
@@ -647,6 +717,7 @@ function buildTrayMenu() {
 
 // ---------- IPC ----------
 ipcMain.on('ready', () => {
+  send('layout', layout);
   pushClips();
   pushReminders();
   send('clip-paused', clipPaused);

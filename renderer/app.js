@@ -65,6 +65,7 @@
     const w = 152 + (signs.l ? 26 : 0) + (signs.r ? (signs.wide ? 60 : 26) : 0);
     return { w: Math.ceil(w / 2) * 2, h: 32, s: 10, rb: 16 };
   };
+  let layout = { flip: false, float: false }; // where the island sits: flipped = on the lower half (opens upwards), float = away from the screen edge
   const C0 = compactTarget();
   // the notch (resting and open island): width, height, shoulder and bottom-corner radius
   const gN = { w: new Spring(C0.w), h: new Spring(C0.h), s: new Spring(C0.s, ...GENTLE), rb: new Spring(C0.rb, ...GENTLE) };
@@ -87,6 +88,20 @@
   function notchPath(W, h, s, rb) {
     if (s < 0.5) return `M0 0H${r2(W)}V${r2(h - rb)}A${r2(rb)} ${r2(rb)} 0 0 1 ${r2(W - rb)} ${r2(h)}H${r2(rb)}A${r2(rb)} ${r2(rb)} 0 0 1 0 ${r2(h - rb)}Z`;
     return `M0 0H${r2(W)}A${r2(s)} ${r2(s)} 0 0 0 ${r2(W - s)} ${r2(s)}V${r2(h - rb)}A${r2(rb)} ${r2(rb)} 0 0 1 ${r2(W - s - rb)} ${r2(h)}H${r2(s + rb)}A${r2(rb)} ${r2(rb)} 0 0 1 ${r2(s)} ${r2(h - rb)}V${r2(s)}A${r2(s)} ${r2(s)} 0 0 0 0 0Z`;
+  }
+  // The outline mirrored top to bottom, for an island docked to the bottom edge.
+  function mirrorPath(d, h) {
+    return d.replace(/([MHVAZ])([^MHVAZ]*)/g, (_, c, args) => {
+      const n = args.trim() ? args.trim().split(/[\s,]+/).map(Number) : [];
+      if (c === 'M') return `M${n[0]} ${r2(h - n[1])}`;
+      if (c === 'V') return `V${r2(h - n[0])}`;
+      if (c === 'A') return `A${n[0]} ${n[1]} 0 0 ${n[4] ? 0 : 1} ${n[5]} ${r2(h - n[6])}`;
+      return c + args;
+    });
+  }
+  // A plain rounded rectangle: the island away from the screen edge.
+  function rrectPath(W, h, rt, rb) {
+    return `M${r2(rt)} 0H${r2(W - rt)}A${r2(rt)} ${r2(rt)} 0 0 1 ${r2(W)} ${r2(rt)}V${r2(h - rb)}A${r2(rb)} ${r2(rb)} 0 0 1 ${r2(W - rb)} ${r2(h)}H${r2(rb)}A${r2(rb)} ${r2(rb)} 0 0 1 0 ${r2(h - rb)}V${r2(rt)}A${r2(rt)} ${r2(rt)} 0 0 1 ${r2(rt)} 0Z`;
   }
   // The same outline without the top edge, for the lit rim.
   function rimOutline(W, h, s, rb) {
@@ -123,28 +138,30 @@
   let raf = 0;
   let last = 0;
   function paint() {
-    const s = Math.max(0, gN.s.v);
+    const fl = layout.float;
+    const s = fl ? 0 : Math.max(0, gN.s.v);
     const rb = Math.max(0, gN.rb.v);
     const W = gN.w.v + 2 * s;
     const h = gN.h.v;
     island.style.width = `${W}px`;
     island.style.height = `${h}px`;
     island.style.setProperty('--bw', `${gN.w.v}px`);
-    island.style.clipPath = `path('${notchPath(W, h, s, rb)}')`;
+    const outline = fl ? rrectPath(W, h, rb, rb) : (layout.flip ? mirrorPath(notchPath(W, h, s, rb), h) : notchPath(W, h, s, rb));
+    island.style.clipPath = `path('${outline}')`;
     rimSvg.setAttribute('width', W);
     rimSvg.setAttribute('height', h);
-    const rd = rimOutline(W, h, s, rb);
+    const rd = fl ? rrectPath(W, h, rb, rb) : rimOutline(W, h, s, rb);
     rimPath.setAttribute('d', rd);
     rimGlow.setAttribute('d', rd);
     shN.style.width = `${gN.w.v}px`;
     shN.style.height = `${h}px`;
-    shN.style.borderRadius = `0 0 ${rb}px ${rb}px`;
-    glassCanvas.style.transform = `translate(${-(WINW - W) / 2}px, 0px)`;
+    shN.style.borderRadius = fl ? `${rb}px` : (layout.flip ? `${rb}px ${rb}px 0 0` : `0 0 ${rb}px ${rb}px`);
+    glassCanvas.style.transform = `translate(${-(WINW - W) / 2}px, ${layout.flip ? -(WINH - h) : 0}px)`;
     pill.style.width = `${gP.w.v}px`;
     pill.style.height = `${gP.h.v}px`;
-    pill.style.top = `${gP.top.v}px`;
+    if (layout.flip) { pill.style.top = 'auto'; pill.style.bottom = `${gP.top.v}px`; } else { pill.style.bottom = 'auto'; pill.style.top = `${gP.top.v}px`; }
     pill.style.borderRadius = `${Math.max(0, gP.r.v)}px`;
-    glassCanvasP.style.transform = `translate(${-(WINW - gP.w.v) / 2}px, ${-gP.top.v}px)`;
+    glassCanvasP.style.transform = `translate(${-(WINW - gP.w.v) / 2}px, ${layout.flip ? -(WINH - gP.top.v - gP.h.v) : -gP.top.v}px)`;
     if (cfg.theme === 'live') isle.setShape(shapeRows());
   }
   function frame(now) {
@@ -214,11 +231,12 @@
     if (cfg.theme !== 'glass' && cfg.theme !== 'clear') return;
     if (pillShown) {
       const w = gP.w.v, h = gP.h.v;
-      lensP.setAttribute('href', lensMap((WINW - w) / 2, gP.top.v, w, h, gP.r.v));
+      lensP.setAttribute('href', lensMap((WINW - w) / 2, layout.flip ? WINH - gP.top.v - h : gP.top.v, w, h, gP.r.v));
       glassCanvasP.style.filter = 'url(#lensP)';
     } else {
       const w = gN.w.v, h = gN.h.v;
-      lensN.setAttribute('href', lensMap((WINW - w) / 2, -200, w, h + 200, gN.rb.v));
+      const ext = layout.float ? 0 : 200; // docked: the shape continues past the screen edge
+      lensN.setAttribute('href', lensMap((WINW - w) / 2, layout.flip ? WINH - h : -ext, w, h + ext, gN.rb.v));
       glassCanvas.style.filter = 'url(#lensN)';
     }
   }
@@ -226,7 +244,7 @@
   function setState(st) {
     state = st;
     const c = compactTarget();
-    gN.w.t = c.w; gN.h.t = c.h; gN.s.t = c.s; gN.rb.t = c.rb;
+    gN.w.t = c.w; gN.h.t = c.h; gN.s.t = layout.float ? 0 : c.s; gN.rb.t = c.rb;
     if (st === 'alert') {
       gP.w.t = ALERT.w; gP.h.t = ALERT.h; gP.top.t = ALERT.top; gP.r.t = ALERT.r;
     } else if (st === 'open') {
@@ -257,6 +275,8 @@
   const tmpC = document.createElement('canvas');
   tmpC.width = WINW + 2 * PAD;
   tmpC.height = WINH + PAD;
+  // when the island sits on the lower half it is mirrored top to bottom, so the picture is mirrored while it is worked on (the notch is then at the top, as in the code below) and back again at the end
+  const mirror = (ctx, y0, y1, fn) => { if (!layout.flip) { fn(); return; } ctx.save(); ctx.translate(0, y0 + y1); ctx.scale(1, -1); fn(); ctx.restore(); };
   isle.on('bg', async ({ img, ox, sf, w, h, cover }) => {
     if (cfg.theme !== 'glass' && cfg.theme !== 'clear') return;
     if (live.on) return; // the live picture is newer
@@ -264,7 +284,7 @@
     try { bmp = await createImageBitmap(new Blob([img], { type: 'image/jpeg' })); } catch (_) { return; }
     const t = tmpC.getContext('2d');
     t.clearRect(0, 0, tmpC.width, tmpC.height);
-    t.drawImage(bmp, 0, 0, w, h, ox + PAD, PAD, w / sf, h / sf);
+    mirror(t, PAD, PAD + h / sf, () => t.drawImage(bmp, 0, 0, w, h, ox + PAD, PAD, w / sf, h / sf));
     if (cover) {
       // the capture contains the small notch / alert pill: fill that patch from the pixels either side of it
       const m = 14;
@@ -281,7 +301,7 @@
     t.drawImage(tmpC, 0, PAD, tmpC.width, 1, 0, 0, tmpC.width, PAD); // the screen's top row carried up, so the blur has no dark edge
     gctx.clearRect(0, 0, WINW, WINH);
     gctx.filter = cfg.theme === 'clear' ? 'blur(9px) brightness(.95) saturate(1.7) contrast(1.04)' : 'blur(10px) brightness(.8) saturate(1.8) contrast(1.05)';
-    gctx.drawImage(tmpC, -PAD, -PAD);
+    mirror(gctx, 0, WINH, () => gctx.drawImage(tmpC, -PAD, -PAD));
     gctx.filter = 'none';
     gctxP.clearRect(0, 0, WINW, WINH);
     gctxP.drawImage(glassCanvas, 0, 0);
@@ -301,21 +321,21 @@
     if (!v || !i || v.readyState < 2 || !v.videoWidth) return false;
     const kx = v.videoWidth / i.dw; const ky = v.videoHeight / i.dh;
     const sx0 = Math.max(0, i.wx - PAD); const sx1 = Math.min(i.dw, i.wx + WINW + PAD);
-    const sh = Math.min(i.dh, i.wy + WINH);
+    const wy = Math.max(0, Math.min(i.wy, i.dh - WINH)); // the island's own window: its picture of the screen, mirrored when the island is flipped
     const a = lowA.getContext('2d');
     a.clearRect(0, 0, lowA.width, lowA.height);
-    a.drawImage(v, sx0 * kx, 0, (sx1 - sx0) * kx, sh * ky, (sx0 - i.wx + PAD) / LS, (PAD - i.wy) / LS, (sx1 - sx0) / LS, sh / LS);
+    mirror(a, PAD / LS, (PAD + WINH) / LS, () => a.drawImage(v, sx0 * kx, wy * ky, (sx1 - sx0) * kx, WINH * ky, (sx0 - i.wx + PAD) / LS, PAD / LS, (sx1 - sx0) / LS, WINH / LS));
     // the capture contains the small resting notch: fill that patch from the pixels either side of it
     const m = 14;
     const cx = (WINW - gN.w.v) / 2 - m;
     const X = (cx + PAD) / LS; const W = (gN.w.v + 2 * m) / LS;
-    const Y = (PAD - i.wy) / LS; const H = (gN.h.v + m) / LS;
+    const Y = PAD / LS; const H = (gN.h.v + m) / LS;
     const X0 = Math.max(2, Math.floor(X)); const X1 = Math.min(lowA.width - 3, Math.ceil(X + W));
     const hs = Math.ceil(H) + 1;
     a.drawImage(lowA, X0 - 2, Y, 1, hs, X0, Y, Math.ceil((X1 - X0) / 2), hs);
     a.drawImage(lowA, X1 + 2, Y, 1, hs, X0 + Math.ceil((X1 - X0) / 2), Y, X1 - X0 - Math.ceil((X1 - X0) / 2), hs);
-    const row = Math.min(lowA.height - 1, Math.ceil((PAD - i.wy) / LS) + 1);
-    a.drawImage(lowA, 0, row, lowA.width, 1, 0, 0, lowA.width, row); // the screen's top row carried up, so the blur has no dark edge
+    const row = Math.min(lowA.height - 1, Math.ceil(PAD / LS) + 1);
+    a.drawImage(lowA, 0, row, lowA.width, 1, 0, 0, lowA.width, row); // the edge row carried out, so the blur has no dark edge
     const b = lowB.getContext('2d');
     b.clearRect(0, 0, lowB.width, lowB.height);
     b.filter = cfg.theme === 'clear' ? `blur(${9 / LS}px) brightness(.95) saturate(1.7) contrast(1.04)` : `blur(${10 / LS}px) brightness(.8) saturate(1.8) contrast(1.05)`;
@@ -323,7 +343,7 @@
     b.filter = 'none';
     gctx.clearRect(0, 0, WINW, WINH);
     gctx.imageSmoothingEnabled = true; gctx.imageSmoothingQuality = 'high';
-    gctx.drawImage(lowB, 0, 0, lowB.width, lowB.height, -PAD, -PAD, lowB.width * LS, lowB.height * LS);
+    mirror(gctx, 0, WINH, () => gctx.drawImage(lowB, 0, 0, lowB.width, lowB.height, -PAD, -PAD, lowB.width * LS, lowB.height * LS));
     gctxP.clearRect(0, 0, WINW, WINH);
     gctxP.drawImage(glassCanvas, 0, 0);
     return true;
@@ -367,7 +387,7 @@
   }
   let gameHid = false; // a fullscreen app is in front: no screen capture, nothing to draw
   function syncLive() {
-    if (gameHid) return;
+    if (gameHid || document.body.classList.contains('dragging')) return;
     if (cfg.theme === 'glass' || cfg.theme === 'clear') startLive(); else if (live.on) stopLive(false);
   }
   isle.on('glass-pref', () => { if (live.on) stopLive(false); syncLive(); });
@@ -842,6 +862,48 @@
     const on = $('#p-apps').classList.contains('active') && state !== 'compact';
     if (on !== apWatching) { apWatching = on; isle.appsWatch(on); }
   }, 400);
+
+  // ================= move the island: press on it (not on a control) and drag =================
+  const NODRAG = 'button, input, textarea, select, a, label, .mu-bar, .ap-grid, .r-list, .ev-list, .cards, [data-nodrag]';
+  let dr = null;
+  let eatClickUntil = 0;
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !e.target.closest('#island, #pill') || e.target.closest(NODRAG)) return;
+    dr = { id: e.pointerId, x: e.screenX, y: e.screenY, on: false, el: e.target };
+  }, true);
+  document.addEventListener('pointermove', (e) => {
+    if (!dr || e.pointerId !== dr.id || dr.on) return;
+    if (Math.hypot(e.screenX - dr.x, e.screenY - dr.y) < 6) return;
+    dr.on = true;
+    document.body.classList.add('dragging');
+    try { dr.el.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    isle.dragStart();
+    if (live.on) stopLive(false);
+  }, true);
+  const dragEnd = (e) => {
+    if (!dr || e.pointerId !== dr.id) return;
+    const was = dr.on;
+    dr = null;
+    if (!was) return;
+    document.body.classList.remove('dragging');
+    eatClickUntil = performance.now() + 250; // the release must not count as a click on whatever is under the pointer
+    isle.dragEnd();
+  };
+  document.addEventListener('pointerup', dragEnd, true);
+  document.addEventListener('pointercancel', dragEnd, true);
+  document.addEventListener('click', (e) => { if (performance.now() < eatClickUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
+  isle.on('layout', (l) => {
+    layout = { flip: !!(l && l.flip), float: !!(l && l.float) };
+    document.body.classList.toggle('flip', layout.flip);
+    document.body.classList.toggle('float', layout.float);
+    gN.s.t = layout.float ? 0 : compactTarget().s;
+    if (layout.float) { gN.s.v = 0; gN.s.x = 0; }
+    paint();
+    lensOff();
+    kick();
+    if (live.on) stopLive(false); // its capture area belongs to the old position
+    syncLive(); // (does nothing while the island is being dragged)
+  });
 
   // ================= tabs =================
   function showTab(name) {
